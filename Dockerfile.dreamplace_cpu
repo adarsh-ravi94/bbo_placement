@@ -1,0 +1,23 @@
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PIP_NO_CACHE_DIR=1
+
+RUN apt-get update -qq && apt-get install -y --no-install-recommends \
+    ca-certificates git cmake ninja-build g++ flex bison \
+    python3 python3-dev python3-pip \
+    libboost-dev libboost-system-dev libboost-filesystem-dev libboost-iostreams-dev \
+    libcairo2-dev pkg-config zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Lean CPU-only PyTorch 2.1.2 on Linux ARM64 (~180 MB, zero CUDA bloat, exact ABI match)
+RUN pip3 install --no-cache-dir torch==2.1.2 --index-url https://download.pytorch.org/whl/cpu && \
+    pip3 install --no-cache-dir "numpy<2.0" scipy matplotlib shapely cairocffi
+
+RUN apt-get update -qq && apt-get install -y --no-install-recommends \
+    libboost-graph-dev libboost-regex-dev libboost-program-options-dev libboost-thread-dev libfl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install --no-cache-dir pyunpack patool torch_optimizer==0.3.0 ncg_optimizer==0.2.2
+
+WORKDIR /workspace

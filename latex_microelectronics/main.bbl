@@ -1,0 +1,207 @@
+\begin{thebibliography}{10}
+\expandafter\ifx\csname url\endcsname\relax
+  \def\url#1{\texttt{#1}}\fi
+\expandafter\ifx\csname urlprefix\endcsname\relax\def\urlprefix{URL }\fi
+\expandafter\ifx\csname href\endcsname\relax
+  \def\href#1#2{#2} \def\path#1{#1}\fi
+
+\bibitem{kahng2022vlsi}
+A.~B. Kahng, J.~Lienig, I.~L. Markov, J.~Hu, {VLSI} Physical Design: From Graph
+  Partitioning to Timing Closure, 2nd Edition, Springer, Cham, Switzerland,
+  2022.
+
+\bibitem{cheng2019replace}
+C.-K. Cheng, A.~B. Kahng, I.~Kang, L.~Wang, {RePlAce}: Advancing solution
+  quality and routability validation in global placement, IEEE Transactions on
+  Computer-Aided Design of Integrated Circuits and Systems 38~(9) (2019)
+  1717--1730.
+
+\bibitem{lin2021dreamplace}
+Y.~Lin, Z.~Jiang, J.~Gu, W.~Li, S.~Dhar, H.~Ren, B.~Khailany, D.~Z. Pan,
+  {DREAMPlace}: Deep learning toolkit-enabled {GPU} acceleration for modern
+  {VLSI} placement, IEEE Transactions on Computer-Aided Design of Integrated
+  Circuits and Systems 40~(4) (2021) 748--761.
+
+\bibitem{murata1996spsa}
+H.~Murata, K.~Fujiyoshi, S.~Nakatake, Y.~Kajitani, {VLSI} module placement
+  based on rectangle-packing by the sequence-pair, IEEE Transactions on
+  Computer-Aided Design of Integrated Circuits and Systems 15~(12) (1996)
+  1518--1524.
+
+\bibitem{chang2000btree}
+Y.-C. Chang, Y.-W. Chang, G.-M. Wu, S.-W. Wu, {B*-Trees}: A new representation
+  for non-slicing floorplans, in: Proceedings of the 37th ACM/IEEE Design
+  Automation Conference (DAC), Los Angeles, CA, USA, 2000, pp. 458--463.
+
+\bibitem{hong2000cbl}
+X.~Hong, G.~Huang, Y.~Cai, J.~Gu, S.~Dong, C.-K. Cheng, J.~Gu, Corner block
+  list: An effective and efficient topological representation of non-slicing
+  floorplan, in: Proceedings of the IEEE/ACM International Conference on
+  Computer-Aided Design (ICCAD), San Jose, CA, USA, 2000, pp. 8--12.
+
+\bibitem{shi2023wiremask}
+Y.~Shi, K.~Xue, L.~Song, C.~Qian, Macro placement by wire-mask-guided black-box
+  optimization, in: Advances in Neural Information Processing Systems
+  (NeurIPS), Vol.~36, 2023.
+
+\bibitem{chen2008ntuplace3}
+T.-C. Chen, Z.-W. Jiang, T.-C. Hsu, H.-C. Chen, Y.-W. Chang, {NTUplace3}: An
+  analytical placer for large-scale mixed-size designs with preplaced blocks
+  and density constraints, IEEE Transactions on Computer-Aided Design of
+  Integrated Circuits and Systems 27~(7) (2008) 1228--1240.
+
+\bibitem{lu2015eplace}
+J.~Lu, P.~Chen, C.-C. Chang, L.~Sha, D.~J.-H. Huang, C.-C. Teng, C.-K. Cheng,
+  {ePlace}: Electrostatics-based placement using fast {Fourier} transform and
+  {Nesterov's} method, ACM Transactions on Design Automation of Electronic
+  Systems (TODAES) 20~(2) (2015) 1--34.
+
+\bibitem{liao2022dreamplace4}
+P.~Liao, S.~Liu, Z.~Chen, W.~Lv, Y.~Lin, B.~Yu, {DREAMPlace 4.0}: Timing-driven
+  global placement with momentum-based net weighting, in: Proceedings of the
+  Design, Automation \& Test in Europe Conference (DATE), Antwerp, Belgium,
+  2022, pp. 939--944.
+
+\bibitem{agnesina2023autodmp}
+A.~Agnesina, P.~Rajvanshi, T.~Yang, G.~Pradipta, A.~Jiao, B.~Keller,
+  B.~Khailany, H.~Ren, {AutoDMP}: Automated {DREAMPlace}-based macro placement,
+  in: Proceedings of the International Symposium on Physical Design (ISPD),
+  2023, pp. 149--157.
+
+\bibitem{kahng2024hierrtlmp}
+A.~B. Kahng, R.~Varadarajan, Z.~Wang, {Hier-RTLMP}: A hierarchical automatic
+  macro placer for large-scale complex {IP} blocks, IEEE Transactions on
+  Computer-Aided Design of Integrated Circuits and Systems 43~(5) (2024)
+  1552--1565.
+
+\bibitem{mirhoseini2021nature}
+A.~Mirhoseini, A.~Goldie, M.~Yazgan, J.~W. Jiang, E.~Songhori, S.~Wang, Y.-J.
+  Lee, E.~Johnson, O.~Pathak, A.~Nazi, J.~Pak, A.~Tong, K.~Srinivasa, W.~Hang,
+  E.~Tuncer, Q.~V. Le, J.~Laudon, R.~Ho, R.~Carpenter, J.~Dean, A graph
+  placement methodology for fast chip design, Nature 594~(7862) (2021)
+  207--212.
+
+\bibitem{cheng2021deeppr}
+R.~Cheng, J.~Yan, On joint learning for solving placement and routing in chip
+  design, in: Advances in Neural Information Processing Systems (NeurIPS),
+  Vol.~34, 2021, pp. 16508--16519.
+
+\bibitem{cheng2022prnet}
+R.~Cheng, X.~Lyu, Y.~Li, J.~Ye, J.~Hao, J.~Yan, The policy-gradient placement
+  and generative routing neural networks for chip design, in: Advances in
+  Neural Information Processing Systems (NeurIPS), Vol.~35, 2022.
+
+\bibitem{lai2022maskplace}
+Y.~Lai, Y.~Mu, P.~Luo, {MaskPlace}: Fast chip placement via reinforced visual
+  representation learning, in: Advances in Neural Information Processing
+  Systems (NeurIPS), Vol.~35, 2022, pp. 24019--24031.
+
+\bibitem{geng2024efficientplace}
+Z.~Geng, J.~Wang, Z.~Liu, S.~Xu, Z.~Tang, M.~Yuan, J.~Hao, Y.~Zhang, F.~Wu,
+  Reinforcement learning within tree search for fast macro placement, in:
+  Proceedings of the 41st International Conference on Machine Learning (ICML),
+  Vol. 235, 2024.
+
+\bibitem{geng2025lamplace}
+Z.~Geng, J.~Wang, Z.~Liu, S.~Xu, Z.~Tang, S.~Kai, M.~Yuan, J.~Hao, F.~Wu,
+  {LaMPlace}: Learning to optimize cross-stage metrics in macro placement, in:
+  Proceedings of the International Conference on Learning Representations
+  (ICLR), 2025.
+
+\bibitem{lai2023chipformer}
+Y.~Lai, J.~Liu, Z.~Tang, B.~Wang, J.~Hao, P.~Luo, {ChiPFormer}: Transferable
+  chip placement via offline decision transformer, in: Proceedings of the 40th
+  International Conference on Machine Learning (ICML), Vol. 202, 2023, pp.
+  18346--18364.
+
+\bibitem{lee2025diffusion}
+V.~Lee, M.~Nguyen, L.~Elzeiny, C.~Deng, P.~Abbeel, J.~Wawrzynek, Chip placement
+  with diffusion models, in: Proceedings of the 42nd International Conference
+  on Machine Learning (ICML), 2025.
+
+\bibitem{yoon2026macrodiff}
+J.~Yoon, J.~Jeon, S.~Kang, Physics-guided geometric diffusion for macro
+  placement generation, in: Proceedings of the International Joint Conference
+  on Artificial Intelligence (IJCAI), 2026.
+
+\bibitem{cheng2023assessment}
+C.-K. Cheng, A.~B. Kahng, S.~Kundu, Y.~Wang, Z.~Wang, Assessment of
+  reinforcement learning for macro placement, in: Proceedings of the
+  International Symposium on Physical Design (ISPD), 2023, pp. 158--166.
+
+\bibitem{wang2024chipbench}
+Z.~Wang, Y.~Shi, K.~Xue, L.~Song, C.~Qian, J.~Bian, {ChiPBench}: A benchmark
+  for evaluating chip placement algorithms from end-to-end {PPA} perspective,
+  in: Advances in Neural Information Processing Systems (NeurIPS) Datasets and
+  Benchmarks, Vol.~37, 2024.
+
+\bibitem{nam2005ispd}
+G.-J. Nam, C.~J. Alpert, P.~Villarrubia, B.~Winter, M.~Yildiz, The {ISPD2005}
+  placement contest and benchmark suite, in: Proceedings of the International
+  Symposium on Physical Design (ISPD), San Francisco, CA, USA, 2005, pp.
+  216--220.
+
+\bibitem{chen2025flplace}
+C.~Chen, Y.~Wu, X.~Yang, {FLPlace}: Macro placement with forward-looking wire
+  mask guidance, in: Proceedings of the IEEE International Symposium of
+  Electronics Design Automation (ISEDA), 2025.
+
+\bibitem{deng2025egplace}
+J.~Deng, Z.~Li, J.~Zhang, J.~Gao, {EGPlace}: An efficient macro placement
+  method via evolutionary search with greedy repositioning guided mutation, in:
+  Proceedings of the 42nd International Conference on Machine Learning (ICML),
+  2025.
+
+\bibitem{mo2026orderplace}
+S.~Mo, J.~Liu, J.~Xu, R.~Wu, Order matters: Unveiling the hidden impact of
+  macro placement sequences via proxy-guided {LLM} evolution, in: Proceedings
+  of the 43rd International Conference on Machine Learning (ICML), 2026.
+
+\bibitem{zhou2026rollplace}
+Q.~Zhou, G.~Liu, G.~Qi, M.~Lu, J.~Liu, Z.~Liu, J.~Yang, X.~Li, {RollPlace}:
+  Improving macro placement via {Monte Carlo} rollout search, IEEE Transactions
+  on Computer-Aided Design of Integrated Circuits and Systems 45~(7) (2026)
+  3155--3168.
+
+\bibitem{trojovsky2023waoa}
+P.~Trojovsk{\'y}, M.~Dehghani, A new bio-inspired metaheuristic algorithm for
+  solving optimization problems based on walruses behavior, Scientific Reports
+  13~(1) (2023) 8775.
+
+\bibitem{neri2012memetic}
+F.~Neri, C.~Cotta, Memetic algorithms and memetic computing optimization: A
+  literature review, Swarm and Evolutionary Computation 2 (2012) 1--14.
+
+\bibitem{whitley1994lamarckian}
+D.~Whitley, V.~S. Gordon, K.~Mathias, Lamarckian evolution, the {Baldwin}
+  effect and function optimization, in: Proceedings of Parallel Problem Solving
+  from Nature (PPSN III), Vol. 866 of LNCS, Springer, 1994, pp. 5--15.
+
+\bibitem{spindler2007rudy}
+P.~Spindler, F.~M. Johannes, Fast and accurate routing demand estimation for
+  efficient routability-driven placement, in: Proceedings of the Design,
+  Automation \& Test in Europe Conference (DATE), Nice, France, 2007, pp. 1--6.
+
+\bibitem{gu2020dreamplace3}
+J.~Gu, Z.~Jiang, Y.~Lin, D.~Z. Pan, {DREAMPlace 3.0}: Multi-electrostatics
+  based robust {VLSI} placement with region constraints, in: Proceedings of the
+  IEEE/ACM International Conference on Computer-Aided Design (ICCAD), 2020, pp.
+  1--9.
+
+\bibitem{chen2020pros}
+J.~Chen, J.~Kuang, G.~Zhao, D.~J.-H. Huang, E.~F.~Y. Young, {PROS}: A plug-in
+  for routability optimization applied in the state-of-the-art commercial {EDA}
+  tool using deep learning, in: Proceedings of the IEEE/ACM International
+  Conference on Computer-Aided Design (ICCAD), 2020, pp. 1--8.
+
+\bibitem{derrac2011nonparametric}
+J.~Derrac, S.~Garc{\'\i}a, D.~Molina, F.~Herrera, A practical tutorial on the
+  use of nonparametric statistical tests as a methodology for comparing
+  evolutionary and swarm intelligence algorithms, Swarm and Evolutionary
+  Computation 1~(1) (2011) 3--18.
+
+\bibitem{cliff1993dominance}
+N.~Cliff, Dominance statistics: Ordinal analyses to answer ordinal questions,
+  Psychological Bulletin 114~(3) (1993) 494--509.
+
+\end{thebibliography}

@@ -1,0 +1,1059 @@
+%% Elsevier CAS Double-Column Manuscript (Version 2.4)
+%% Target Journal: Microelectronics Journal (Elsevier)
+%% Format: cas-dc.cls with numbered citations (elsarticle-num.bst)
+
+\documentclass[a4paper,fleqn]{cas-dc}
+
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage{url}
+
+% Theorem & Proof environments (native cas-common.sty macros)
+\newtheorem{theorem}{Theorem}
+\newproof{pf}{Proof}
+
+% Clean code listings for Appendix A
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  commentstyle=\color{black!55}\upshape,
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{black!25},
+  backgroundcolor=\color{black!3},
+  xleftmargin=4pt,
+  xrightmargin=4pt
+}
+
+% Shorthand helpers
+\newcommand{\HPWL}{\mathrm{HPWL}}
+\newcommand{\RUDY}{\mathrm{RUDY}}
+
+\begin{document}
+\let\WriteBookmarks\relax
+\def\floatpagepagefraction{1}
+\def\textpagefraction{.001}
+
+% Short title (running header)
+\shorttitle{Congestion-Aware Dual-Herd WaOA for WireMask Macro Placement}
+
+% Short author (running header)
+\shortauthors{A. Ravi}
+
+% Main title of the paper
+\title [mode = title]{Congestion-Aware Dual-Herd Walrus Optimization with Zero-Overlap Grid Refinement for WireMask-Guided Macro Placement}
+
+% ============================================================================
+% Author & Affiliation
+% ============================================================================
+\author[1]{Adarsh Ravi}
+\cormark[1]
+% \ead{your.email@qualcomm.com}
+\credit{Conceptualization, Methodology, Software, Validation, Formal analysis, Investigation, Writing -- original draft, Writing -- review \& editing, Visualization}
+
+\affiliation[1]{organization={Qualcomm Inc},
+                city={Santa Clara},
+                state={CA},
+                country={USA}}
+
+\cortext[cor1]{Corresponding author.}
+
+% ============================================================================
+% Abstract
+% ============================================================================
+\begin{abstract}
+Macro placement governs wirelength, routing congestion, and downstream routability in VLSI physical design. WireMask-BBO pairs an overlap-free, wire-mask-guided decoder with black-box optimization, yet its search behavior remains under-characterized. Using a bit-exact native C evaluator ($420\times$--$900\times$ faster than the reference Python implementation), we identify three structural bottlenecks across ISPD2005 benchmarks: widespread \emph{active-macro neutrality} (44\%--67\% of evolutionary swaps are no-ops), coarse-grid \emph{quantization dead space}, and severe \emph{congestion spikes} (+33\%--+41\% Top-5\% RUDY) triggered by pure-HPWL fine-grid polishing. To address these bottlenecks, we introduce a neutrality-masked dual-herd Walrus optimizer (\texttt{WaOA-Adaptive}), a provably zero-overlap $G_0 \to 2G_0$ grid-refinement theorem, and a canonical Top-5\% RUDY congestion weight $\lambda_c$. In a 7-variant, 10-seed factorial ablation across six ISPD2005 circuits, grid refinement and congestion regularization consistently improve both evolutionary and Walrus search; congestion-aware \texttt{WaOA-Adaptive} ($\lambda_c = 0.10$) ranks first overall, cutting Top-5\% RUDY by 18\%--44\% on all six circuits while improving or maintaining macro HPWL, and transfers unchanged to held-out \texttt{bigblue4}. Across 180 ten-seed deterministic DREAMPlace mixed-size runs, $\lambda_c = 0.10$ raises global-placement convergence from 86.7\% (\texttt{WireMask-EA}) and 90.0\% (unregularized $2G_0$) to 95.0\% while preserving converged mixed-size wirelength parity ($-0.86\%$ geometric mean), though macro-only proxies remain imperfect on million-cell \texttt{bigblue3}.
+\end{abstract}
+
+% ============================================================================
+% Research Highlights (Elsevier requirement: 3--5 bullets, <= 85 chars each)
+% Comment out this block if uploading Highlights as a separate file.
+% ============================================================================
+\begin{highlights}
+\item Bit-exact C WireMask+RUDY engine gives $420\times$--$900\times$ speedup with zero HPWL error.
+\item Neutral macros ($|Q_i|=1$) cause 44\%--67\% wasted no-op swaps in \texttt{WireMask-EA}.
+\item \texttt{active\_mask} + $G_0 \to 2G_0$ lifting boost both \texttt{WireMask-EA} and \texttt{WaOA-Adaptive}.
+\item Canonical Top-5\% RUDY knob ($\lambda_c=0.10$) cuts congestion 18\%--44\% on 6/6 chips.
+\item Fixed hyperparameters transfer to held-out \texttt{bigblue4} ($-6.3\%$ HPWL, $-33\%$ RUDY).
+\end{highlights}
+
+% ============================================================================
+% Keywords
+% ============================================================================
+\begin{keywords}
+VLSI macro placement \sep Black-box optimization \sep WireMask-BBO \sep Walrus Optimization Algorithm \sep Zero-overlap grid refinement \sep Routing congestion (RUDY)
+\end{keywords}
+
+\maketitle
+
+% ============================================================================
+% Section 1: Introduction
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+\subsection{Background and Motivation}
+Macro placement determines the physical locations of large circuit blocks---such as SRAM arrays, register files, analog modules, and hardened intellectual property (IP) cores---on a silicon die prior to standard-cell placement, clock-tree synthesis, and detailed routing~\cite{kahng2022vlsi}. Because macros consume a substantial fraction of core area, act as routing blockages, and anchor thousands of high-fanout multi-pin nets, poor macro floorplans cause irreversible wirelength inflation, severe routing congestion hotspots, and downstream timing violations that later physical-design stages cannot repair~\cite{kahng2022vlsi,cheng2019replace,lin2021dreamplace}.
+
+Over the past four decades, macro placement has evolved through four major paradigms. Classical \emph{topological floorplanners}---such as Sequence Pairs~\cite{murata1996spsa}, B*-trees~\cite{chang2000btree}, and Corner Block Lists~\cite{hong2000cbl} optimized via simulated annealing---guarantee overlap-free packings, but incur quadratic genotype-to-phenotype decoding complexity and tight edge-attachment congestion on thousand-macro netlists~\cite{kahng2022vlsi,shi2023wiremask}. \emph{Analytical mixed-size placers} such as NTUplace3~\cite{chen2008ntuplace3}, ePlace~\cite{lu2015eplace}, RePlAce~\cite{cheng2019replace}, and GPU-accelerated DREAMPlace~\cite{lin2021dreamplace,liao2022dreamplace4} model density via electrostatic analogies and optimize smooth wirelength surrogates via Nesterov gradients, scaling to million-cell designs yet remaining sensitive to macro-inflation hyperparameters and legalization overlaps on dense macro cores~\cite{agnesina2023autodmp,shi2023wiremask}; recent industrial extensions pair DREAMPlace with multi-objective Bayesian hyperparameter optimization (AutoDMP~\cite{agnesina2023autodmp}) or RTL hierarchy extraction (Hier-RTLMP~\cite{kahng2024hierrtlmp}). \emph{Learning-based placers}---spanning deep reinforcement learning (Graph Placement~\cite{mirhoseini2021nature}, DeepPR~\cite{cheng2021deeppr}, PRNet~\cite{cheng2022prnet}, MaskPlace~\cite{lai2022maskplace}, EfficientPlace~\cite{geng2024efficientplace}, LaMPlace~\cite{geng2025lamplace}), offline decision transformers (ChiPFormer~\cite{lai2023chipformer}), and zero-shot denoising diffusion models~\cite{lee2025diffusion,yoon2026macrodiff}---automate sequential or parallel layout generation, but incur substantial GPU training costs, generalization variance, and proxy-to-PPA gaps highlighted by independent assessments~\cite{cheng2023assessment,wang2024chipbench}.
+
+In a pivotal result, Shi et al.~\cite{shi2023wiremask} introduced \emph{WireMask-BBO} (NeurIPS 2023), demonstrating that the primary effectiveness of MaskPlace stems not from deep RL policy learning, but from its \emph{wire-mask-guided sequential greedy decoder}. Given any candidate coordinate vector, WireMask-BBO places macros sequentially in decreasing connected-area order, snapping each macro to the overlap-free grid cell minimizing incremental Half-Perimeter Wirelength (HPWL) and using the candidate coordinate strictly to break ties. Because overlap legality is embedded inside the decoder itself, a simple training-free $(1+1)$ evolutionary algorithm (\texttt{WireMask-EA}) outperformed packing, analytical, and deep RL baselines across industrial ISPD2005 benchmarks~\cite{lai2023chipformer,shi2023wiremask,nam2005ispd}, catalyzing a wave of 2024--2026 follow-up studies targeting wire-mask lookahead (\texttt{FLPlace}~\cite{chen2025flplace}), repositioning mutation (\texttt{EGPlace}~\cite{deng2025egplace}), LLM-evolved macro ordering (\texttt{OrderPlace}~\cite{mo2026orderplace}), and Monte Carlo rollouts (\texttt{RollPlace}~\cite{zhou2026rollplace}).
+
+\subsection{Three Unresolved Bottlenecks in WireMask-BBO}
+Despite its conceptual elegance, our deep instrumentation and multi-resolution empirical analysis of WireMask-BBO on ISPD2005 expose three fundamental structural and algorithmic bottlenecks:
+
+\begin{enumerate}
+    \item \textbf{Active-Macro Neutrality and Metaheuristic Scaling Wall:} Instrumenting exact WireMask decoding across 10 random genotypes (seeds \texttt{2023--2032}) on six industrial ISPD2005 circuits reveals that \textbf{57.7\%--71.5\% of macros on five of six circuits (\texttt{adaptec2--4}, \texttt{bigblue1}, \texttt{bigblue3}) possess a minimum-HPWL tie-set of cardinality $|Q_i| = 1$}---their decoded physical coordinate is uniquely forced by prior placements regardless of their genotype value. Crucially, quartile instrumentation shows this neutrality is driven by netlist connectivity (early high-degree quartiles \texttt{Q1--Q2} are 59.4\%--93.5\% neutral, higher than late quartile \texttt{Q4} at 43.1\%--57.6\%), not simply macro area density. Directly measuring 500 uniform pairwise swaps in \texttt{WireMask-EA} confirms that \textbf{44.0\%--67.2\% of evaluations on those five circuits yield bit-identical decoded layouts} (wasted no-op evaluations). Conversely, applying a population-based continuous metaheuristic such as the Walrus Optimization Algorithm (WaOA)~\cite{trojovsky2023waoa} directly to full $2M$-dimensional genotypes (\texttt{WaOA-raw}) jumps rapidly between global basins under tight budgets (300 evals) but plateaus by 2,000 evals because simultaneous full-vector moves disrupt tightly packed neighborhoods.
+    \item \textbf{Grid Quantization Dead Space, Coarse-Grid Overflow, and Single-Stage Fine-Grid Degradation:} Standard WireMask-BBO fixes each circuit to a single coarse $G_0 \times G_0$ grid (e.g., $113 \times 113$ with pitch $g_{s,0} = 216$ on \texttt{adaptec3}, and $108 \times 108$ on \texttt{adaptec4}). Rounding macro widths and heights upward to integer grid cells wastes \textbf{0.6\%--7.8\% of total die area} in quantization dead space, while coarse pitch restricts local placement freedom. Our multi-resolution feasibility study confirms that naive coarsening to $G_0/2$ \textbf{overflows the die on \texttt{adaptec4} (111.2\% quantized cell area, 0/10 feasible)} and cramps \texttt{adaptec3} (92.6\%)---corroborating Shi et al.'s finding that reducing grid partitions causes legalization failures~\cite{shi2023wiremask}. Conversely, Shi et al.\ also demonstrated that running single-stage BBO directly on a finer grid (\texttt{+100\_grid\_num}) \emph{degrades} average rank from 1.28 to 1.71 due to search-space inflation and slower evaluations~\cite{shi2023wiremask}. Safe multi-resolution WireMask search must therefore decouple global search at $G_0$ from exact zero-overlap refinement at $2G_0$.
+    \item \textbf{Congestion Spikes Under Pure-HPWL Fine-Grid Packing:} While Shi et al.~\cite{shi2023wiremask} reported Top-10\% RUDY and warned that lower HPWL does not guarantee lower top-$k\%$ congestion, and \texttt{EGPlace}~\cite{deng2025egplace} incorporates RUDY congestion into its module-repositioning mutation score on fixed $G_0$, pure-HPWL fine-grid refinement remains acutely susceptible to localized congestion spikes. Our controlled 10-seed $2 \times 3$ factorial ablation proves this directly across \emph{both} optimizers: lifting coarse solutions onto $2G_0 \times 2G_0$ without congestion guidance ($\lambda_c = 0.0$) significantly reduces Macro HPWL across circuits, \textbf{but packs connected macros so tightly that canonical Top-5\% RUDY spikes by +33.2\% (\texttt{EA+C2F}) to +34.3\% (\texttt{VarB}) on \texttt{adaptec2} ($p_{\text{Holm}} = 0.0117$) and by +37.6\% to +41.3\% on \texttt{bigblue1} ($p_{\text{Holm}} = 0.0117$)}.
+\end{enumerate}
+
+\subsection{Summary of Contributions}
+We contribute an instrumented, optimizer-controlled study and algorithmic framework for WireMask-guided macro placement through four integrated components:
+\begin{enumerate}
+    \item \textbf{Bit-Exact C-Accelerated WireMask and RUDY Engine ($420\times$--$900\times$ Implementation Speedup) and Neutrality Instrumentation:} Combining 2D integral-image overlap checking, separable 1D wire-mask accumulation, fused single-pass tie-breaking, and native C canonical RUDY / fine-grid polishing (\texttt{\_wiremask\_c.c}), we reduce exact WireMask evaluation from 8--68~s (unoptimized reference Python) to \textbf{13.3--97.7~ms} ($0.000000$ HPWL discrepancy, 0 overlaps). Using this instrumentation, we quantify active-macro neutrality across 10 random genotypes (57.7\%--71.5\% $|Q_i|=1$), expose its early-quartile connectivity origin, and directly measure 44.0\%--67.2\% wasted no-op swap rates in \texttt{WireMask-EA}.
+    \item \textbf{Dual-Herd Self-Adaptive Walrus Optimization (\texttt{WaOA-Adaptive}) and Optimizer-Agnostic \texttt{active\_mask} Attribution:} We extend Trojovsk\'y and Dehghani's parameter-free, three-phase WaOA~\cite{trojovsky2023waoa} into a memetic dual-herd optimizer pairing a \emph{Baldwinian global-exploration sub-herd} ($\lambda = 0$) with a \emph{Lamarckian active-subspace exploitation sub-herd} ($\lambda = 1$, weighted by online $|Q_i| > 1$ activity and macro order plus discrete active-macro swap escape). Through a controlled \texttt{WireMask-EA + active\_mask} ablation, we honestly disentangle both contributions: \texttt{active\_mask} alone captures most fixed-$G_0$ gain on high-neutrality circuits (\texttt{adaptec3--4} and 73\% on \texttt{bigblue3}), while dual-herd WaOA adds substantial further gains once coupled with $2G_0$ congestion-aware refinement on the largest netlists (\texttt{adaptec4} and \texttt{bigblue3}).
+    \item \textbf{Exact Zero-Overlap $2\times$ Grid Lifting ($G_0 \to 2G_0$) + Canonical Top-5\% RUDY Knob ($\lambda_c$):} We prove Theorem~\ref{thm:upsampling} ($\lceil 2a \rceil \le 2\lceil a \rceil$) lifting top-$K$ diverse Stage-1 elites from $G_0$ onto $2G_0$ with guaranteed zero overlap and exact-arithmetic metric preservation (and directly measure the $<0.006\%$ post-export shift from floor integerization on odd-pitch \texttt{bigblue3}), followed by C-accelerated multi-tradeoff component-wise polishing controlled by a resolution-invariant canonical Top-5\% RUDY knob $\lambda_c \ge 0$.
+    \item \textbf{Controlled Factorial, Held-Out, Cross-Literature, and Mixed-Size Validation:} Across (a)~a 7-variant, 10-seed (420-run) controlled $2 \times 3$ factorial ablation (giving \texttt{WireMask-EA} the identical $2G_0$ polish with $\lambda_c \in \{0, 0.10\}$) analyzed with 6-circuit-mean Friedman tests and matched-seed paired Wilcoxon signed-rank tests with Holm--Bonferroni FWER correction, (b)~fixed-$G_0$ multi-budget scaling (0.3k--2k, 5 seeds), (c)~active-mask, operator, and inside-mask congestion ablations, (d)~a true held-out \texttt{bigblue4} (1,024-macro) test using identical hyperparameters without modification, (e)~an expanded cross-literature comparison incorporating peer-reviewed 2024--2025 baselines (\texttt{EfficientPlace}, \texttt{EGPlace}) without cross-protocol ranking, and (f)~180 unbiased 10-seed (\texttt{2023--2032}) downstream deterministic mixed-size DREAMPlace~\cite{lin2021dreamplace} evaluations (0 fixed macros moved, with \texttt{2028--2032} evaluated as a pre-registered confirmatory holdout), we precisely isolate each mechanism's contribution, document reduced downstream GP divergence under $\lambda_c=0.10$ (57/60 vs.\ 52/60 and 54/60), and expose within-seed macro-proxy variance on 1.10M-cell \texttt{bigblue3}.
+\end{enumerate}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:related} surveys related work across 2000--2026 placement paradigms. Section~\ref{sec:prelim} formalizes macro placement, canonical RUDY, WireMask decoding, and WaOA. Section~\ref{sec:analysis} presents our C engine and structural findings. Section~\ref{sec:method} details \texttt{C2F-CA-WaOA-Adaptive}, Theorem~\ref{thm:upsampling}, Algorithms~\ref{alg:main}--\ref{alg:polish}, and complexity analysis. Section~\ref{sec:setup} describes the experimental and verification protocol. Section~\ref{sec:results} presents all quantitative, statistical, cross-literature, visual, ablation, and downstream mixed-size DREAMPlace results. Section~\ref{sec:discussion} discusses engineering guidelines, threats to validity, and future work, and Section~\ref{sec:conclusion} concludes.
+
+% ============================================================================
+% Section 2: Related Work
+% ============================================================================
+\section{Related Work}
+\label{sec:related}
+
+To contextualize our contributions within the rapidly evolving physical-design literature (2000--2026), we organize prior macro placement research into five threads and summarize their structural properties in Table~\ref{tab:taxonomy}.
+
+\subsection{Classical Topological and Analytical Macro Placement}
+Classical VLSI floorplanning models macro placement as non-overlapping rectangle packing using topological structures such as Sequence Pairs (SP)~\cite{murata1996spsa}, B*-trees~\cite{chang2000btree}, or Corner Block Lists (CBL)~\cite{hong2000cbl}, optimized via Simulated Annealing (SA). Although topological encodings maintain strict non-overlap legality, mapping a genotype to physical coordinates scales quadratically ($O(M^2)$ for SP) and forces edge-to-edge macro abutment that chokes standard-cell routing channels~\cite{shi2023wiremask}.
+
+Analytical mixed-size placers---spanning quadratic/nonlinear solvers (NTUplace3~\cite{chen2008ntuplace3}) and electrostatic density models (ePlace~\cite{lu2015eplace}, RePlAce~\cite{cheng2019replace}, and GPU-accelerated DREAMPlace~\cite{lin2021dreamplace,liao2022dreamplace4})---optimize macros and standard cells simultaneously via smooth weighted-average (WA) wirelength and electrostatic density gradients solved by Nesterov's method. While analytical solvers scale efficiently to million-cell netlists, large area disparities between macros and standard cells frequently induce macro overlaps during legalization (failing legalization completely on dense cores such as \texttt{ariane} with 78\% macro utilization~\cite{shi2023wiremask}). Two recent industrial-grade extensions mitigate this fragility: \emph{AutoDMP} (ISPD 2023~\cite{agnesina2023autodmp}) wraps GPU DREAMPlace inside multi-objective Bayesian hyperparameter optimization (MOTPE) to jointly tune density weights, macro halos, and wirelength trade-offs, while \emph{Hier-RTLMP} (IEEE TCAD 2024~\cite{kahng2024hierrtlmp}) extracts RTL logical hierarchy and dataflow affinity inside OpenROAD to guide multilevel macro clustering and physical floorplanning.
+
+\subsection{Reinforcement Learning, Offline Transformers, and Tree-Search Placers}
+Mirhoseini et al.~\cite{mirhoseini2021nature} popularized deep RL macro placement (\emph{Graph Placement}, \emph{Nature} 2021), casting sequential grid placement as an MDP trained via PPO with a graph neural network encoder and terminal HPWL/congestion rewards. Subsequent RL placers targeted exploration and routing integration: \emph{DeepPR} (NeurIPS 2021~\cite{cheng2021deeppr}) coupled placement with routing via intrinsic rewards, and \emph{PRNet} (NeurIPS 2022~\cite{cheng2022prnet}) combined policy-gradient placement with generative routing, though both allow residual overlaps. \emph{MaskPlace} (NeurIPS 2022~\cite{lai2022maskplace}) eliminated sparse-reward instability by feeding visual position, view, and dense-reward wire masks to a CNN policy, achieving zero overlap and strong ISPD2005 wirelength ($\sim$200~min GPU training per chip~\cite{shi2023wiremask}).
+
+To amortize per-chip RL training cost, \emph{ChiPFormer} (ICML 2023~\cite{lai2023chipformer}) pre-trained an offline decision transformer for transferable priors; \emph{EfficientPlace} (ICML 2024~\cite{geng2024efficientplace}) embedded local RL policy learning inside global tree search; and \emph{LaMPlace} (ICLR 2025~\cite{geng2025lamplace}) trained cross-stage surrogate predictors to optimize downstream timing (WNS/TNS). However, independent benchmarking studies---notably Cheng et al.\ (ISPD 2023~\cite{cheng2023assessment}) and \emph{ChiPBench} (NeurIPS 2024~\cite{wang2024chipbench})---demonstrated that RL placers remain sensitive to hyperparameters, incur heavy GPU pre-training costs, and frequently trail well-engineered analytical or black-box search baselines on both proxy HPWL and end-to-end post-route PPA.
+
+\subsection{Generative Diffusion Models for Chip Placement}
+A newer learning paradigm replaces sequential autoregressive RL with parallel conditional denoising diffusion models. \emph{Chip Placement with Diffusion Models} (ICML 2025~\cite{lee2025diffusion}) trains a denoising network on large synthetic circuit corpora for zero-shot 2D layout generation with guided sampling. \emph{MacroDiff+} (IJCAI 2026~\cite{yoon2026macrodiff}) advances this direction with a dual-domain heterogeneous GNN + Transformer denoiser and physics-guided sampling evaluated on ISPD2005 MMS benchmarks. While diffusion placers offer compelling zero-shot inference speed once trained, they require large synthetic training datasets and GPU training infrastructure, and rely on soft repulsion guidance or post-hoc legalization rather than provable discrete zero-overlap invariants.
+
+\subsection{WireMask-Guided Black-Box Optimization and 2024--2026 Follow-Ups}
+\emph{WireMask-BBO} (Shi et al., NeurIPS 2023~\cite{shi2023wiremask}) decoupled MaskPlace's wire-mask greedy decoder from neural policies and optimized macro coordinates directly via training-free BBO (\texttt{WireMask-RS}, \texttt{WireMask-BO}, and $(1+1)$ \texttt{WireMask-EA}), surpassing MaskPlace in 8~minutes on average. Its open-source benchmark catalyzed a vibrant 2024--2026 literature:
+\begin{itemize}
+    \item \textbf{Wire-Mask Lookahead:} \emph{FLPlace} (IEEE ISEDA 2025~\cite{chen2025flplace}) augments the greedy wire mask with forward-looking estimates of unplaced macros.
+    \item \textbf{Mutation and Repositioning Efficiency with RUDY Guidance:} \emph{EGPlace} (ICML 2025~\cite{deng2025egplace}) replaces full sequential rebuilds with a greedy repositioning-guided mutation operator and fast mask computation, scoring candidate modules via a weighted sum of wirelength, RUDY congestion, and overlap ($\mathrm{wirelength} + \lambda_1 \cdot \mathrm{RUDY} + \lambda_2 \cdot \mathrm{overlap}$) and analyzing the RUDY-versus-HPWL tradeoff on \texttt{adaptec2}.
+    \item \textbf{Macro Ordering and Rollout Search:} \emph{OrderPlace} (ICML 2026~\cite{mo2026orderplace}) uses proxy-guided LLM evolution to discover improved macro ordering policies, while \emph{RollPlace} (IEEE TCAD 2026~\cite{zhou2026rollplace}) refines initial macro layouts via two-stage Monte Carlo rollout search.
+\end{itemize}
+
+\textbf{Scope and Differentiation from 2024--2026 Peers:} Within this active literature, \texttt{EGPlace}~\cite{deng2025egplace} already incorporates a RUDY congestion term inside module-repositioning mutation on fixed grids. Our contribution targets a complementary, tightly controlled axis inside the exact sequential WireMask-BBO decoder~\cite{shi2023wiremask}: (i)~measuring and exploiting \emph{active-macro neutrality} ($|Q_i| = 1$ on 57.7\%--71.5\% of macros, 44.0\%--67.2\% wasted EA swaps) via an optimizer-agnostic active mask and dual-herd Baldwinian/Lamarckian search~\cite{trojovsky2023waoa,neri2012memetic,whitley1994lamarckian}; (ii)~proving an exact $2\times$ zero-overlap grid-lifting invariant ($G_0 \to 2G_0$) that reconciles coarse-grid overflow (111.2\% at $0.5\times$) with single-stage fine-grid degradation (\texttt{+100\_grid\_num} in~\cite{shi2023wiremask}); and (iii)~injecting a resolution-invariant \emph{canonical Top-5\% RUDY} term directly into both the composite WireMask objective and multi-tradeoff $2G_0$ fine-grid polishing to prevent pure-HPWL fine-grid congestion spikes. Orthogonal advances such as \texttt{OrderPlace}'s sequencing~\cite{mo2026orderplace}, \texttt{FLPlace}'s lookahead~\cite{chen2025flplace}, or \texttt{RollPlace}'s rollout refinement~\cite{zhou2026rollplace} can complement these mechanisms.
+
+\subsection{Routability-Driven and Multi-Resolution Placement}
+Fast congestion estimation during placement relies primarily on Rectilinear Uniform Wire Density (RUDY)~\cite{spindler2007rudy}, which approximates 2D wire demand in $O(|\mathcal{E}| + G^2)$ via difference arrays and underpins routability-driven analytical placers (RePlAce~\cite{cheng2019replace}, DREAMPlace 3.0~\cite{gu2020dreamplace3}) and ML routing predictors (PROS~\cite{chen2020pros}). Shi et al.~\cite{shi2023wiremask} showed that summing RUDY across \emph{all} tiles equals HPWL, yet explicitly noted that lower HPWL does not guarantee lower \emph{top-$k\%$ congested hotspots}. Simultaneously, their grid-resolution study (Appendix B.2, Table~7~\cite{shi2023wiremask}) showed that coarsening grids (\texttt{-100\_grid\_num}) causes legalization failure on \texttt{adaptec2--4}, whereas refining grids directly during BBO (\texttt{+100\_grid\_num}) degrades average rank ($1.28 \to 1.71$). Our framework resolves both open problems simultaneously via resolution-invariant canonical RUDY ($\lambda_c$) and two-stage exact $G_0 \to 2G_0$ refinement.
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Comprehensive taxonomy comparing \texttt{C2F-CA-WaOA-Adaptive} against representative macro placers (2000--2026).}
+\label{tab:taxonomy}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Method \& Venue} & \textbf{Paradigm} & \textbf{Training-Free} & \textbf{Strict 0 Ov.} & \textbf{Neutrality ($|Q_i|>1$)} & \textbf{Multi-Res Grid} & \textbf{Explicit RUDY Knob} & \textbf{Compute Profile} \\
+\midrule
+SP-SA / B*-Tree~\cite{murata1996spsa,chang2000btree} (TCAD/DAC) & Topological SA & Yes & Yes & N/A & Continuous & No & CPU (Slow $M>500$) \\
+RePlAce / DREAMPlace~\cite{cheng2019replace,lin2021dreamplace} (TCAD) & Analytical (Electrostatic) & Yes & Post-LG$^*$ & N/A & Multilevel Netlist & Density/Halo & Seconds (GPU/CPU) \\
+AutoDMP~\cite{agnesina2023autodmp} (ISPD'23) & Analytical + MOBO & Yes & Post-LG$^*$ & N/A & Multilevel Netlist & Congestion Obj. & GPU (Hours) \\
+Hier-RTLMP~\cite{kahng2024hierrtlmp} (TCAD'24) & Hierarchical RTL + SA & Yes & Yes & N/A & RTL Hierarchy & Pin/Route Est. & CPU (Minutes) \\
+MaskPlace~\cite{lai2022maskplace} (NeurIPS'22) & Visual CNN RL & No (GPU) & Yes & No & Fixed $G_0$ & No & GPU ($\sim$200 min/chip) \\
+ChiPFormer~\cite{lai2023chipformer} (ICML'23) & Offline Transformer RL & No (Pretrain) & Yes & No & Fixed $G_0$ & No & GPU (Pretrain + Fine) \\
+EfficientPlace / LaMPlace~\cite{geng2024efficientplace,geng2025lamplace} (ICML'24/ICLR'25) & Tree-Search / Cross-Stage RL & No (GPU) & Yes & No & Fixed $G_0$ & Surrogate/Timing & GPU \\
+Diffusion / MacroDiff+~\cite{lee2025diffusion,yoon2026macrodiff} (ICML'25/IJCAI'26) & Denoising Diffusion & No (Synth.) & Guided/LG & N/A & Continuous & Guidance Term & GPU (Train + Sample) \\
+\texttt{WireMask-EA}~\cite{shi2023wiremask} (NeurIPS'23) & $(1+1)$ WireMask BBO & Yes & Yes & No & Fixed $G_0$ & No (HPWL only) & CPU (Hours--1000 min) \\
+\texttt{EGPlace}~\cite{deng2025egplace} (ICML'25) & WireMask Evo.\ + Reposition & Yes & Yes & Reposition Mut. & Fixed $G_0$ & Yes (Mut.\ Score) & CPU (Minutes) \\
+\texttt{FLPlace}~\cite{chen2025flplace} (ISEDA'25) & WireMask Lookahead & Yes & Yes & No & Fixed $G_0$ & No (HPWL only) & CPU (Minutes) \\
+\texttt{OrderPlace} / \texttt{RollPlace}~\cite{mo2026orderplace,zhou2026rollplace} (ICML'26/TCAD'26) & LLM Order / MCTS Rollout & Yes & Yes & No & Fixed $G_0$ & No (HPWL only) & CPU (Minutes) \\
+\midrule
+\textbf{\texttt{C2F-CA-WaOA-Adaptive} (Ours)} & \textbf{Dual-Herd Memetic C-BBO} & \textbf{Yes} & \textbf{Yes (Thm.~1)} & \textbf{Yes (Online EMA)} & \textbf{Exact $G_0\!\to\!2G_0$} & \textbf{Yes ($\lambda_c \ge 0$)} & \textbf{CPU (20--115 s)} \\
+\bottomrule
+\end{tabular}}
+\vspace{2pt}
+{\raggedright\scriptsize $^*$Analytical methods relax overlap into a smooth density penalty and rely on legalization, which can leave overlaps on dense cores (e.g., \texttt{ariane}~\cite{shi2023wiremask}).\par}
+\end{table*}
+
+% ============================================================================
+% Section 3: Preliminaries and Problem Formulation
+% ============================================================================
+\section{Preliminaries and Problem Formulation}
+\label{sec:prelim}
+
+\subsection{Physical Macro Placement and Overlap Constraints}
+Let a VLSI netlist be modeled as a hypergraph $\mathcal{H} = (\mathcal{V}, \mathcal{E})$, where $\mathcal{V}_m = \{m_1, \dots, m_M\} \subseteq \mathcal{V}$ denotes $M$ movable macros with physical dimensions $(w_i, h_i)$, and $\mathcal{E}_m \subseteq \mathcal{E}$ denotes macro-incident nets in the macro placement formulation of~\cite{shi2023wiremask}. The canvas of span $W \times H$ is discretized into a $G \times G$ grid of pitch $g_s = W / G$, so macro $m_i$ occupies $\tilde{w}_i = \lceil w_i / g_s \rceil$ by $\tilde{h}_i = \lceil h_i / g_s \rceil$ integer grid cells.
+
+The macro placement problem seeks integer lower-left grid coordinates $\{(l_{x,i}, l_{y,i})\}_{i=1}^{M}$ minimizing physical macro HPWL:
+\begin{equation}
+\HPWL = \sum_{e \in \mathcal{E}_m} \left( \max_{p \in e} x_p - \min_{p \in e} x_p + \max_{p \in e} y_p - \min_{p \in e} y_p \right),
+\label{eq:hpwl}
+\end{equation}
+subject to die-boundary and pairwise zero-overlap legality for all $1 \le i < j \le M$:
+\begin{equation}
+\begin{aligned}
+0 \le l_{x,i} \le G - \tilde{w}_i,&\quad 0 \le l_{y,i} \le G - \tilde{h}_i,\\
+\mathrm{Area}\!\big(\mathrm{Box}(m_i) &\cap \mathrm{Box}(m_j)\big) = 0,
+\end{aligned}
+\label{eq:constraints}
+\end{equation}
+where each pin $p$ on macro $m_i$ with center-relative offset $(\delta_{x,p}, \delta_{y,p})$ sits at physical coordinates
+\begin{equation}
+\begin{aligned}
+x_p &= g_s l_{x,i} + \tfrac{1}{2} w_i + \delta_{x,p}, \\
+y_p &= g_s l_{y,i} + \tfrac{1}{2} h_i + \delta_{y,p}.
+\end{aligned}
+\label{eq:pins}
+\end{equation}
+
+\subsection{Resolution-Invariant Canonical RUDY Congestion Metric}
+Comparing placements across grids of different resolution ($G_0 \times G_0$ vs.\ $2G_0 \times 2G_0$) on each method's internal grid distorts tile densities by $4\times$. To guarantee strict resolution invariance, we compute the RUDY map~\cite{spindler2007rudy} exclusively on each benchmark's \emph{canonical physical routing tile grid} $(G_0, g_{s,0})$ from exact physical pin coordinates~\eqref{eq:pins}. Every multi-pin net $e \in \mathcal{E}_m$ with bounding box $[x_{\min,e}, x_{\max,e}] \times [y_{\min,e}, y_{\max,e}]$ ($\Delta x_e, \Delta y_e > 0$) adds uniform demand
+\begin{equation}
+d_e = \frac{\Delta x_e + \Delta y_e}{\Delta x_e \Delta y_e} \cdot g_{s,0}
+\label{eq:rudy}
+\end{equation}
+to all canonical tiles in $[\lfloor x_{\min,e}/g_{s,0}\rfloor, \lceil x_{\max,e}/g_{s,0}\rceil) \times [\lfloor y_{\min,e}/g_{s,0}\rfloor, \lceil y_{\max,e}/g_{s,0}\rceil)$ clamped to $[0, G_0)$. Accumulated via a 2D difference array and prefix sum in $O(|\mathcal{E}_m| + G_0^2)$ ($<0.2$~ms in C), we report both \textbf{Top-5\% RUDY} ($\RUDY_{\text{top5}}$, emphasizing peak macro-wire density hotspots) and \textbf{Top-10\% RUDY} ($\RUDY_{\text{top10}}$, matching~\cite{shi2023wiremask}). We emphasize that canonical RUDY computed on macro-only nets $\mathcal{E}_m$ is an early-stage wire-density proxy rather than a full global router or post-route DRC signoff metric; Section~\ref{sec:dreamplace} separately tests whether reducing $\RUDY_{\text{top5}}$ benefits downstream standard-cell placement.
+
+\subsection{WireMask-BBO Sequential Decoding}
+WireMask-BBO~\cite{shi2023wiremask} orders macros once in decreasing connected-area priority $(m_1, \dots, m_M)$ and defines a deterministic decoder $\mathcal{D}: [0, G-1]^{2M} \to \mathbb{Z}_{\ge 0}^{2M}$. For $i = 1, \dots, M$, it computes the overlap Position Mask $P_i(u,v) \in \{0,1\}$ and incremental HPWL WireMask $W_i(u,v) = \Delta\HPWL_i(u,v)$, forms the minimum-cost legal tie-set
+\begin{equation}
+Q_i(\mathbf{x}) = \arg\min_{(u,v):\, P_i(u,v)=0} W_i(u,v),
+\label{eq:tieset}
+\end{equation}
+and snaps macro $m_i$ to the legal cell closest to genotype coordinate $(x_i, y_i)$:
+\begin{equation}
+(l_{x,i}, l_{y,i}) = \arg\min_{(u,v) \in Q_i(\mathbf{x})} \left[ (u - x_i)^2 + (v - y_i)^2 \right].
+\label{eq:tiebreak}
+\end{equation}
+If no legal cell exists ($P_i \equiv 1$), the evaluation terminates early and returns penalty $\infty$.
+
+\subsection{Walrus Optimization Algorithm (WaOA)}
+Trojovsk\'y and Dehghani's Walrus Optimization Algorithm (WaOA)~\cite{trojovsky2023waoa} evolves a herd of $N$ search agents $\{\mathbf{X}_1, \dots, \mathbf{X}_N\} \subset [\mathbf{lb}, \mathbf{ub}]^D$ over iterations $t = 1, 2, \dots$ via three greedy-accepted phases per agent:
+\begin{itemize}
+    \item \textbf{Phase 1 --- Feeding Strategy (Strongest Walrus $\mathbf{SW}$):}
+    \begin{equation}
+    \begin{aligned}
+    \mathbf{X}_i^{P1} &= \mathbf{X}_i + \mathbf{r}_1 \odot \big(\mathbf{SW} - I_1 \mathbf{X}_i\big), \\
+    \mathbf{r}_1 &\sim \mathcal{U}(0,1)^D,\quad I_1 \in \{1, 2\},
+    \end{aligned}
+    \label{eq:waoa_p1}
+    \end{equation}
+    \item \textbf{Phase 2 --- Migration (Random Peer $K \ne i$):}
+    \begin{equation}
+    \mathbf{X}_i^{P2} = \begin{cases}
+    \mathbf{X}_i + r_2 (\mathbf{X}_K - I_2 \mathbf{X}_i), & \text{if } F_K < F_i, \\
+    \mathbf{X}_i + r_2 (\mathbf{X}_i - \mathbf{X}_K), & \text{otherwise},
+    \end{cases}
+    \label{eq:waoa_p2}
+    \end{equation}
+    with $r_2 \sim \mathcal{U}(0,1)$ and $I_2 \in \{1, 2\}$,
+    \item \textbf{Phase 3 --- Escaping and Fighting Predators (Local Search):}
+    \begin{equation}
+    \mathbf{X}_i^{P3} = \mathbf{X}_i + (r_3 - 0.5)\frac{\mathbf{ub} - \mathbf{lb}}{t},\quad r_3 \sim \mathcal{U}(0,1).
+    \label{eq:waoa_p3}
+    \end{equation}
+\end{itemize}
+Each phase commits $\mathbf{X}_i \leftarrow \mathbf{X}_i^{Ps}$ \emph{only if} $F(\mathbf{X}_i^{Ps}) < F_i$ and requires zero continuous control hyperparameters. Note that while original WaOA~\cite{trojovsky2023waoa} scales local bounds as $[\mathbf{lb}/t, \mathbf{ub}/t]$ (which is strictly non-negative on $[0, G-1]$), we use the centered symmetric step in~\eqref{eq:waoa_p3} so Phase~3 perturbs macro coordinates isotropically in $\pm x$ and $\pm y$.
+
+% ============================================================================
+% Section 4: Structural Analysis of WireMask-BBO
+% ============================================================================
+\section{Structural Analysis of WireMask-BBO}
+\label{sec:analysis}
+
+\subsection{Exact Integral-Image C Acceleration and Active-Macro Neutrality}
+The reference Python implementation of~\cite{shi2023wiremask} constructs overlap masks via nested $O(M^2 G^2)$ slicing loops and allocates full $G \times G$ 2D wire-mask tensors per macro, taking 8--68~s per evaluation. We replace this with a compiled C shared library (\texttt{\_wiremask\_c.c}, \texttt{clang -O3 -Wall -Wextra -shared -fPIC}) incorporating three exact algorithmic reductions: (1)~\emph{2D integral-image overlap queries} checking any macro rectangle in $O(1)$ via $S(u+\tilde{w}_i, v+\tilde{h}_i) - S(u, v+\tilde{h}_i) - S(u+\tilde{w}_i, v) + S(u, v) = 0$; (2)~\emph{separable 1D wire-mask accumulation} $W_i(u,v) = W_{x,i}(u) + W_{y,i}(v)$ in $O(|\mathcal{E}_i| G)$; and (3)~\emph{fused single-pass tie-breaking} recording exact tie-set cardinality $|Q_i|$ at zero overhead. Verified bit-for-bit against~\cite{shi2023wiremask}, our C backend achieves \textbf{0.000000 HPWL discrepancy}, \textbf{0.0 coordinate discrepancy}, and \textbf{420$\times$--900$\times$ speedup} (Table~\ref{tab:benchmarks}).
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{ISPD2005 benchmark characteristics, C backend speedup vs.\ reference Python~\cite{shi2023wiremask}, active-macro neutrality (mean $\pm$ std across 10 random genotypes, seeds \texttt{2023--2032}), order-quartile neutrality (\texttt{Q1--Q4}), and measured \texttt{WireMask-EA} no-op swap rate (500 swaps).}
+\label{tab:benchmarks}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrrrrrrr@{}}
+\toprule
+\textbf{Benchmark} & \textbf{$M$} & \textbf{\#Std.\ Cells} & \textbf{$|\mathcal{E}_m|$} & \textbf{Area} & \textbf{Grid ($G_0$, $g_{s,0}$)} & \textbf{Ref.\ Py.~\cite{shi2023wiremask}} & \textbf{Exact C} & \textbf{Speedup} & \textbf{Neutral $|Q_i|=1$} & \textbf{Q1 / Q2 / Q3 / Q4 (\%)} & \textbf{EA No-Op} \\
+\midrule
+\texttt{adaptec1} & 543 & 210,904 & 693 & 48\% & $160^2,\; 72$ & $\sim$17 s & \textbf{19.2 ms} & $\sim$885$\times$ & $30.7 \pm 1.7\%$ & 52.6 / 0.9 / 18.3 / 51.3 & 15.2\% \\
+\texttt{adaptec2} & 566 & 254,457 & 4,201 & 63\% & $158^2,\; 96$ & $\sim$17 s & \textbf{18.9 ms} & $\sim$900$\times$ & $\mathbf{67.8 \pm 1.0\%}$ & 79.4 / 57.4 / 76.8 / 57.6 & \textbf{52.8\%} \\
+\texttt{adaptec3} & 723 & 450,927 & 3,259 & 55\% & $113^2,\; 216$ & $\sim$12 s & \textbf{13.3 ms} & $\sim$870$\times$ & $\mathbf{71.5 \pm 0.9\%}$ & 87.5 / 74.5 / 74.5 / 49.2 & \textbf{67.2\%} \\
+\texttt{adaptec4} & 1,329 & 494,716 & 2,949 & 48\% & $108^2,\; 216$ & $\sim$22 s & \textbf{34.8 ms} & $\sim$640$\times$ & $\mathbf{67.2 \pm 2.4\%}$ & 79.3 / 93.5 / 53.0 / 43.1 & \textbf{67.2\%} \\
+\texttt{bigblue1} & 560 & 277,604 & 409 & 27\% & $160^2,\; 72$ & $\sim$8 s & \textbf{19.7 ms} & $\sim$420$\times$ & $\mathbf{57.7 \pm 3.0\%}$ & 59.4 / 60.8 / 64.1 / 46.6 & \textbf{44.0\%} \\
+\texttt{bigblue3} & 1,298 & 1,095,514 & 3,937 & 66\% & $234^2,\; 119$ & $\sim$68 s & \textbf{97.7 ms} & $\sim$700$\times$ & $\mathbf{61.6 \pm 1.4\%}$ & 76.6 / 85.2 / 38.5 / 46.0 & \textbf{51.4\%} \\
+\midrule
+\texttt{bigblue4}$^\ddagger$ & 1,024 & 2,169,183 & 4,257 & 40\%$^*$ & $273^2,\; 119$ & --- & 107.2 ms & --- & $57.3\%$ & (held-out test chip) & --- \\
+\bottomrule
+\end{tabular}}
+\vspace{2pt}
+{\raggedright\scriptsize $^\ddagger$Held-out validation benchmark using the standard top-1,024 largest macros protocol; $^*$quantized $G_0$ area is 40.5\% (38.0\% on $2G_0$). Neutrality is measured across 10 independent uniform random genotypes (\texttt{2023--2032}); \texttt{EA No-Op} is the measured fraction of 500 uniform pairwise swaps (from 100-sample init best, seed \texttt{2023}) yielding bit-identical decoded layouts.\par}
+\end{table*}
+
+\textbf{Structural Finding 1 (Active-Macro Neutrality and Empirical EA No-Op Rate):} Across 10 random genotypes per circuit (Table~\ref{tab:benchmarks}), \textbf{57.7\%--71.5\% of macros on five of six circuits have $|Q_i| = 1$} (with low cross-seed variance, $\text{std} \le 3.0\%$). Two mechanistic insights stand out: (a)~neutrality is governed by netlist connectivity and pin-degree structure rather than raw macro area density (hence sparse \texttt{bigblue1} at 27\% area is 57.7\% neutral while 48\%-area \texttt{adaptec1} is 30.7\% neutral); and (b)~contrary to the intuition that late macros are forced while early macros remain free, \textbf{the first two quartiles (\texttt{Q1--Q2}) are \emph{more} neutral (59.4\%--93.5\%) than the final quartile (\texttt{Q4}, 43.1\%--57.6\%) on all five high-neutrality circuits}, because connected-area sorting places high-degree macros early where intersecting nets uniquely pin their WireMask minima. Consequently, combining online activity $(\tilde{a}_i + 0.03)$ with early-order weighting $(e^{-2(i-1)/M} + 0.15)$ does not simply rediscover placement order---it isolates the rare early macros that retain tie-breaking freedom. Directly instrumenting 500 uniform pairwise swaps in \texttt{WireMask-EA} confirms that \textbf{44.0\%--67.2\% of evaluations on these five circuits produce bit-identical decoded layouts (wasted no-op swaps)}.
+
+\subsection{Multi-Resolution Feasibility and Quantization Dead Space}
+Discretizing macros onto coarser grids inflates quantized macro cell area $\eta(G) = \frac{1}{G^2} \sum_{i=1}^M \lceil w_i / g_s \rceil \lceil h_i / g_s \rceil$. Table~\ref{tab:multires} measures $\eta(G)$, random-genotype feasibility (10 trials each), and C runtime across four scales ($0.5\times, 0.75\times, 1.0\times, 2.0\times$ of $G_0$).
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Multi-resolution quantized area $\eta(G)$, random-genotype feasibility (10 trials each), and C runtime across ISPD2005.}
+\label{tab:multires}
+\scriptsize
+\setlength{\tabcolsep}{6pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Benchmark} & \textbf{$0.5\times$ Area (Feas.)} & \textbf{$0.75\times$ Area (Feas.)} & \textbf{$1.0\times$ ($G_0$) Area (Feas., ms)} & \textbf{$2.0\times$ ($2G_0$) Area (Feas., ms)} & \textbf{Dead Space Freed ($G_0\!\to\!2G_0$)} \\
+\midrule
+\texttt{adaptec1} & 66.4\% (10/10) & 59.3\% (10/10) & \textbf{51.8\% (10/10, 17.5 ms)} & \textbf{49.9\% (10/10, 64.9 ms)} & \textbf{1.9\%} \\
+\texttt{adaptec2} & 83.4\% (7/10) & 76.8\% (8/10) & \textbf{68.1\% (10/10, 17.7 ms)} & \textbf{65.6\% (9/10, 59.0 ms)} & \textbf{2.5\%} \\
+\texttt{adaptec3} & 92.6\% (10/10) & 74.5\% (10/10) & \textbf{64.5\% (10/10, 12.5 ms)} & \textbf{59.6\% (10/10, 43.8 ms)} & \textbf{4.9\%} \\
+\texttt{adaptec4} & \textbf{111.2\% (0/10 --- OVERFLOW)} & 70.2\% (10/10) & \textbf{59.8\% (10/10, 21.9 ms)} & \textbf{52.0\% (10/10, 78.1 ms)} & \textbf{7.8\%} \\
+\texttt{bigblue1} & 42.6\% (10/10) & 35.5\% (10/10) & \textbf{28.2\% (10/10, 18.8 ms)} & \textbf{27.6\% (10/10, 69.2 ms)} & \textbf{0.6\%} \\
+\texttt{bigblue3} & 80.5\% (10/10) & 78.3\% (10/10) & \textbf{72.4\% (10/10, 81.1 ms)} & \textbf{69.4\% (10/10, 321.1 ms)} & \textbf{3.0\%} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\textbf{Structural Finding 2 (Coarse-Grid Overflow, Single-Stage Fine-Grid Degradation, and the $G_0 \to 2G_0$ Sweet Spot):} Naive $0.5\times$ coarsening ($54 \times 54$ on \texttt{adaptec4}) \textbf{violates total die area at 111.2\% (0/10 feasible)} and causes partial infeasibility on \texttt{adaptec2} (7/10)---explaining the legalization failures under \texttt{-100\_grid\_num} in~\cite{shi2023wiremask}. Conversely, single-stage BBO directly at $2G_0$ slows evaluations by $3.5\times$--$4.0\times$ (321.1~ms on \texttt{bigblue3}), still permits occasional pocket-fragmentation failures during random decoding (9/10 on \texttt{adaptec2}), and degrades \texttt{WireMask-EA}'s average rank ($1.28 \to 1.71$ under \texttt{+100\_grid\_num}~\cite{shi2023wiremask}). Decoupling global search at $G_0$ from exact zero-overlap fine-grid polishing at $2G_0$ (Theorem~\ref{thm:upsampling}) guarantees 100\% legality while reclaiming \textbf{0.6\%--7.8\% of die area}.
+
+\subsection{Why Sequential Inside-Mask Congestion Underperforms Post-Decode RUDY}
+An intuitive alternative for congestion awareness is adding a running RUDY penalty directly \emph{inside} the sequential WireMask during Stage-1 decoding ($W_i(u,v) + \lambda_{\text{mask}} C_{\text{partial}}(u,v)$, implemented in \texttt{evaluate\_wiremask\_cong\_c}). Table~\ref{tab:insidemask} directly compares inside-mask congestion ($\lambda_{\text{mask}} \in \{0.10, 0.50\}$) against post-decode canonical RUDY ($\lambda_c = 0.10, \lambda_{\text{mask}} = 0$) across all six ISPD2005 circuits on fixed $G_0$ (5 seeds \texttt{2023--2027}, 500 evals). On \textbf{all 6 of 6 circuits}, post-decode canonical RUDY achieves strictly lower Top-5\% RUDY (by 4\%--25\%) while running \textbf{$2.0\times$--$2.6\times$ faster} (10.0--58.2~s vs.\ 19.2--129.2~s), because inside-mask penalties suffer from partial-netlist myopia for early macros ($i \ll M$) and require rebuilding congestion integral images $M$ times per evaluation. Evaluating \emph{exact full-netlist canonical Top-5\% RUDY} once per completed layout ($<0.2$~ms in C) plus multi-tradeoff Stage-2 polishing avoids both penalties.
+
+\begin{table}[width=\linewidth,pos=t]
+\centering
+\caption{Post-decode canonical RUDY ($\lambda_c=0.10$) vs.\ sequential inside-mask congestion ($\lambda_{\text{mask}} \in \{0.10, 0.50\}$) on fixed $G_0$ (5 seeds, 500 evals).}
+\label{tab:insidemask}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{\textbf{Post-Decode ($\lambda_c\!=\!0.10$)}} & \multicolumn{2}{c}{\textbf{Inside ($\lambda_{\text{m}}\!=\!0.10$)}} & \multicolumn{2}{c}{\textbf{Inside ($\lambda_{\text{m}}\!=\!0.50$)}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+\textbf{Chip} & \textbf{HPWL / T5} & \textbf{Time} & \textbf{HPWL / T5} & \textbf{Time} & \textbf{HPWL / T5} & \textbf{Time} \\
+\midrule
+\texttt{adaptec1} & 6.01 / \textbf{3.75} & \textbf{11.2 s} & 6.02 / 4.69 & 26.7 s & 6.01 / 4.36 & 29.3 s \\
+\texttt{adaptec2} & 52.31 / \textbf{49.23} & \textbf{14.1 s} & 54.55 / 65.71 & 27.7 s & 52.28 / 62.84 & 30.8 s \\
+\texttt{adaptec3} & 59.14 / \textbf{78.30} & \textbf{10.0 s} & 59.00 / 97.75 & 20.0 s & 59.53 / 90.73 & 19.2 s \\
+\texttt{adaptec4} & 58.94 / \textbf{158.31} & \textbf{16.8 s} & 59.54 / 179.39 & 35.0 s & 59.39 / 181.53 & 34.4 s \\
+\texttt{bigblue1} & 2.18 / \textbf{1.07} & \textbf{14.3 s} & 2.16 / 1.11 & 34.5 s & 2.15 / 1.17 & 34.2 s \\
+\texttt{bigblue3} & 53.21 / \textbf{36.63} & \textbf{58.2 s} & 52.28 / 39.01 & 128.2 s & 53.45 / 45.53 & 129.2 s \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% ============================================================================
+% Section 5: Methodology
+% ============================================================================
+\section{Methodology: \texttt{C2F-CA-WaOA-Adaptive}}
+\label{sec:method}
+
+\subsection{Stage 1: Dual-Herd Self-Adaptive WaOA (\texttt{WaOA-Adaptive})}
+Given herd size $N = 6$ (initialized from the top-$N$ screened layouts of $N_{\text{init}} = \min(60, \max(20, \lfloor E_{\max}/20 \rfloor))$ random genotypes), \texttt{WaOA-Adaptive} maintains two cooperating sub-herds of size $n_{\text{sub}} = 3$:
+\begin{enumerate}
+    \item \textbf{Sub-herd A --- Baldwinian Global Explorers ($\lambda = 0$):} Stores raw genotypes $\mathbf{X}^{\text{glb}}_j$ and applies full-$2M$-dimensional WaOA Phases~1--3~\eqref{eq:waoa_p1}--\eqref{eq:waoa_p3} using counter $t_{\text{glb}}$, preserving global tie-breaking diversity.
+    \item \textbf{Sub-herd B --- Lamarckian Active-Subspace Exploiters ($\lambda = 1$):} Writes each accepted decoded phenotype back into its genotype ($\mathbf{X}^{\text{loc}}_j \leftarrow \mathcal{D}(\mathbf{X}^{\text{loc}}_j)$). Using exact tie-set counts $|Q_i|$ from C, we track per-macro activity via an exponential moving average (EMA):
+    \begin{equation}
+    \tilde{a}_i \leftarrow 0.85\,\tilde{a}_i + 0.15\,\mathbb{I}[|Q_i| > 1],
+    \label{eq:activity}
+    \end{equation}
+    and combine activity with causal order-priority weighting:
+    \begin{equation}
+    p_i = \frac{(\tilde{a}_i + 0.03)\,\big(e^{-2(i-1)/M} + 0.15\big)}{\sum_{j=1}^{M} (\tilde{a}_j + 0.03)\,\big(e^{-2(j-1)/M} + 0.15\big)}.
+    \label{eq:macro_prob}
+    \end{equation}
+    At normalized progress $\rho = n_{\text{eval}} / E_{\max} \in [0, 1]$, Sub-herd~B masks WaOA Phase $s \in \{1, 2, 3\}$ (counter $t_{\text{loc}}$) to $k \sim \mathcal{U}\{1, \dots, k_s(\rho)\}$ macros sampled without replacement from $p_i$, with annealed subspace budgets:
+    {\small
+    \begin{equation}
+    \begin{aligned}
+    k_1(\rho) &= \max(2,\, \mathrm{round}(M[0.06(1{-}0.85\rho){+}0.008])), \\
+    k_2(\rho) &= \max(2,\, \mathrm{round}(M[0.04(1{-}0.80\rho){+}0.006])), \\
+    k_3(\rho) &= \max(1,\, \mathrm{round}(M[0.025(1{-}0.90\rho)])).
+    \end{aligned}
+    \label{eq:anneal}
+    \end{equation}}
+    In Phase~3, with probability $0.55$, Sub-herd~B executes an \emph{active-macro pairwise swap escape} ($m_1 \sim p_i$, $m_2 \ne m_1$ uniform) to escape mutually blocking cavities; otherwise it applies masked centered local search~\eqref{eq:waoa_p3}.
+    \item \textbf{Cross-Herd Cooperation and Hit-Rate Allocator:} Both sub-herds share the global best solution (injecting $\mathbf{l}_{\text{best}}$ into the worst slot of Sub-herd~B at the start of each Sub-herd~B round whenever strictly better). After a deterministic two-round warmup (round~1 $\to$ A, round~2 $\to$ B), binary improvement hit-rate EMAs $h_g, h_\ell$ ($\alpha = 0.15$, initialized to $0.25$) activate Sub-herd~B with probability:
+    \begin{equation}
+    P(\text{subspace}) = \mathrm{clip}\!\left(\frac{h_\ell + 0.03}{h_g + h_\ell + 0.06},\; 0.20,\; 0.80\right).
+    \label{eq:psubspace}
+    \end{equation}
+\end{enumerate}
+
+\subsection{Congestion-Aware Composite Objective Knob (\texorpdfstring{$\lambda_c \ge 0$}{lambda\_c >= 0}) and Diverse Archive}
+Every completed Stage-1 evaluation computes canonical Top-5\% RUDY in C and evaluates the scale-invariant composite objective:
+\begin{equation}
+J(\mathbf{x}) = \begin{cases}
+\HPWL(\mathbf{x}), & \text{if } \lambda_c = 0, \\
+\dfrac{\HPWL(\mathbf{x})}{\HPWL_{\text{ref}}} + \lambda_c \cdot \dfrac{\RUDY_{\text{top5}}(\mathbf{x})}{\RUDY_{\text{ref}}}, & \text{if } \lambda_c > 0,
+\end{cases}
+\label{eq:composite}
+\end{equation}
+where $\HPWL_{\text{ref}}$ and $\RUDY_{\text{ref}}$ are the medians over feasible layouts in each circuit's initial random screening pool. Because both terms are normalized by per-circuit initial medians, $\lambda_c$ acts as a relative dimensionless tradeoff weight rather than a raw physical-unit multiplier: $\lambda_c = 0$ recovers pure HPWL identically, while $\lambda_c \in [0.10, 0.20]$ smoothly shifts both stages toward lower $\RUDY_{\text{top5}}$. Throughout Stage~1, we maintain a \emph{diverse Top-$K$ elite archive} ($K = 3$, minimum mean $L_1$ coordinate separation $0.02 G_0$) to seed Stage~2 with distinct coarse topologies.
+
+\subsection{Stage 2: Exact Zero-Overlap Coarse-to-Fine Refinement (\texorpdfstring{$G_0 \to 2G_0$}{G0 -> 2G0})}
+
+\begin{theorem}[Zero-Overlap Upsampling]
+\label{thm:upsampling}
+Let $\{(l_{x,i}, l_{y,i})\}_{i=1}^M$ be any overlap-free legal placement on coarse grid $(G_0, g_{s,0})$ with quantized macro dimensions $\tilde{w}_i^{(0)} = \lceil w_i / g_{s,0} \rceil$ and $\tilde{h}_i^{(0)} = \lceil h_i / g_{s,0} \rceil$. Lifting integer coordinates by factor $s = 2$ onto fine grid $(G_1, g_{s,1}) = (2G_0, g_{s,0}/2)$ via
+\begin{equation}
+(l'_{x,i},\; l'_{y,i}) = (2 l_{x,i},\; 2 l_{y,i}) \quad \forall\, i \in \{1, \dots, M\}
+\label{eq:upsample}
+\end{equation}
+guarantees: (i)~strict die-boundary and zero-overlap legality on $2G_0 \times 2G_0$; (ii)~identical physical pin coordinates, physical HPWL, and canonical RUDY in exact arithmetic; and (iii)~reclaimed free cells whenever any macro satisfies $\lceil 2 w_i / g_{s,0} \rceil = 2\lceil w_i / g_{s,0} \rceil - 1$ or $\lceil 2 h_i / g_{s,0} \rceil = 2\lceil h_i / g_{s,0} \rceil - 1$.
+\end{theorem}
+
+\begin{pf}
+For any real $a > 0$, write $a = k - r$ with $k = \lceil a \rceil \in \mathbb{Z}_{>0}$ and $r \in [0, 1)$. Then $2a = 2k - 2r \le 2k$, hence $\lceil 2a \rceil \le 2k = 2\lceil a \rceil$ (with strict inequality $\lceil 2a \rceil = 2k - 1$ whenever $r \in [0.5, 1)$). Setting $a = w_i / g_{s,0}$ gives $\tilde{w}_i^{(1)} = \lceil w_i / (g_{s,0}/2) \rceil \le 2\tilde{w}_i^{(0)}$ and symmetrically $\tilde{h}_i^{(1)} \le 2\tilde{h}_i^{(0)}$. Thus macro $m_i$'s fine-grid box satisfies
+\begin{equation}
+\begin{aligned}
+{[}2l_{x,i},\, 2l_{x,i}+\tilde{w}_i^{(1)}) &\times [2l_{y,i},\, 2l_{y,i}+\tilde{h}_i^{(1)}) \\
+\subseteq [2l_{x,i},\, &2(l_{x,i}+\tilde{w}_i^{(0)})) \times [2l_{y,i},\, 2(l_{y,i}+\tilde{h}_i^{(0)})).
+\end{aligned}
+\label{eq:box_contain}
+\end{equation}
+Because coarse boxes are pairwise disjoint in $[0, G_0)^2$, their $2\times$-scaled images are pairwise disjoint in $[0, 2G_0)^2$, proving~(i). Physical lower-left coordinates satisfy $l'_{x,i} g_{s,1} = (2l_{x,i})(g_{s,0}/2) = l_{x,i} g_{s,0}$ and $l'_{y,i} g_{s,1} = l_{y,i} g_{s,0}$, proving~(ii). Any macro with $r \in [0.5, 1)$ frees one fine-grid strip along its width or height inside its original coarse footprint, proving~(iii). \qed
+\end{pf}
+
+\textbf{Native C Multi-Tradeoff Fine-Grid Polishing:} Implemented in \texttt{post\_local\_search\_c}, for each of the $K = 3$ lifted elites on $(2G_0, g_{s,0}/2)$, we execute $P = 2$ shuffled passes of component-wise greedy relocation in C. When $\lambda_c = 0$, each macro $m_i$ snaps to the legal fine-grid cell minimizing $W_{x,i}(u) + W_{y,i}(v)$. When $\lambda_c > 0$, we compute the 2D integral image $S_R$ of the current canonical $G_0 \times G_0$ RUDY map $R$, obtain $O(1)$ footprint-average congestion $\bar{C}_i(u,v)$ for every legal fine-grid cell, select three Pareto candidate cells minimizing $W_i(u,v) + \beta_r \bar{C}_i(u,v)$ for $\beta_r \in \{0, w_{\text{base}}, 3 w_{\text{base}}\}$ where
+\begin{equation}
+w_{\text{base}} = \frac{6\,\lambda_c \cdot \mathrm{deg}_i \cdot g_{s,1}}{\max(R_{\text{peak}}, 10^{-9})},
+\label{eq:wbase}
+\end{equation}
+evaluate their \emph{exact} composite score $J$~\eqref{eq:composite} in C, and commit the candidate strictly improving $J$. This guarantees strict monotonic non-increase of $J$ and 0 overlaps at every move.
+
+\subsection{Formal Algorithms}
+Algorithms~\ref{alg:main} and~\ref{alg:polish} detail the complete two-stage pipeline and native C multi-tradeoff polish.
+
+\begin{algorithm}[t]
+\caption{\texttt{C2F-CA-WaOA-Adaptive} (Two-Stage Placement)}
+\label{alg:main}
+\scriptsize
+\begin{algorithmic}[1]
+\Require Netlist $\mathcal{H}=(\mathcal{V}_m,\mathcal{E}_m)$, canonical $(G_0, g_{s,0})$, budget $E_{\max}$, herd $N=6$ ($n_{\text{sub}}=3$), knob $\lambda_c \ge 0$, archive $K=3$, passes $P=2$
+\Ensure Zero-overlap fine-grid placement $\mathbf{l}^*$ on $(2G_0, g_{s,0}/2)$, $\HPWL^*$, $\RUDY^*$
+\State Sort $(m_1,\dots,m_M)$ by decreasing connected-area priority; build C evaluators $\mathrm{Ev}_{G_0}, \mathrm{Ev}_{2G_0}$ sharing canonical RUDY $(G_0, g_{s,0})$
+\State Sample $N_{\text{init}} = \min(60, \max(20, \lfloor E_{\max}/20 \rfloor))$ genotypes; evaluate via $\mathrm{Ev}_{G_0}$
+\State Set $\HPWL_{\text{ref}}, \RUDY_{\text{ref}}$ to medians of feasible pool; compute $J$~\eqref{eq:composite}
+\State Init Sub-herd~A (raw top-3), Sub-herd~B (decoded top-3), $\tilde{\mathbf{a}}\!\gets\!\mathbf{1}$, $h_g\!=\!h_\ell\!=\!0.25$, diverse archive $\mathcal{A}_K$
+\State $t_{\text{glb}} \gets 0;\; t_{\text{loc}} \gets 0;\; r \gets 0$
+\While{$\text{eval\_cnt} < E_{\max}$} \Comment{Stage 1: Dual-Herd WaOA on $G_0$}
+    \State $r \gets r + 1$; compute $P(\text{subspace})$~\eqref{eq:psubspace}
+    \State $\text{use\_B} \gets (r == 2) \lor (r > 2 \land \mathcal{U}(0,1) < P(\text{subspace}))$
+    \If{$\neg\,\text{use\_B}$} \Comment{Sub-herd A: Baldwinian Global ($\lambda=0$)}
+        \State $t_{\text{glb}} \gets t_{\text{glb}} + 1$
+        \For{$j = 1$ to $n_{\text{sub}}$}
+            \State Set $\mathbf{SW}_{\text{glb}}$ to global best if better than $\min F_A$, else $\arg\min F_A$
+            \For{phase $s \in \{1, 2, 3\}$}
+                \State Propose full-vector $\mathbf{X}_{\text{cand}}$ via~\eqref{eq:waoa_p1}--\eqref{eq:waoa_p3} using $t_{\text{glb}}$; evaluate
+                \State Update $\tilde{\mathbf{a}}$~\eqref{eq:activity}, $h_g$, global best, and $\mathcal{A}_K$
+                \If{$J_{\text{new}} < F_A[j]$} $\mathbf{X}_A[j] \gets \mathbf{X}_{\text{cand}};\; F_A[j] \gets J_{\text{new}}$ \EndIf
+            \EndFor
+        \EndFor
+    \Else \Comment{Sub-herd B: Lamarckian Active-Subspace ($\lambda=1$)}
+        \State $t_{\text{loc}} \gets t_{\text{loc}} + 1$
+        \If{$J_{\text{best}} < \min F_B$} inject $\mathbf{l}_{\text{best}}$ into worst slot of Sub-herd~B \EndIf
+        \State Compute $p_i$~\eqref{eq:macro_prob} and $k_s(\rho)$~\eqref{eq:anneal}
+        \For{$j = 1$ to $n_{\text{sub}}$}
+            \State Set $\mathbf{SW}_{\text{loc}}$ to $\mathbf{l}_{\text{best}}$ if $J_{\text{best}} \le \min F_B$, else $\arg\min F_B$
+            \For{phase $s \in \{1, 2, 3\}$}
+                \If{$s = 3$ and $\mathcal{U}(0,1) < 0.55$}
+                    \State Active-macro swap ($m_1 \sim p_i$, $m_2 \ne m_1$)
+                \Else
+                    \State Masked WaOA update on $k \sim \mathcal{U}\{1..k_s(\rho)\}$ macros ($t_{\text{loc}}$)
+                \EndIf
+                \State Evaluate $\mathbf{X}_{\text{cand}}$; update $\tilde{\mathbf{a}}$~\eqref{eq:activity}, $h_\ell$, global best, and $\mathcal{A}_K$
+                \If{$J_{\text{new}} < F_B[j]$} $\mathbf{X}_B[j] \gets \mathbf{l}_{\text{new}};\; F_B[j] \gets J_{\text{new}}$ \EndIf
+            \EndFor
+        \EndFor
+    \EndIf
+\EndWhile
+\State $J^* \gets +\infty$ \Comment{Stage 2: Exact $G_0 \to 2G_0$ Refinement}
+\For{each elite $\mathbf{l}^{(k)} \in \mathcal{A}_K$}
+    \State $\mathbf{l}_{\text{fine}} \gets 2\mathbf{l}^{(k)}$ \Comment{Exact Zero-Overlap Upsampling (Thm.~\ref{thm:upsampling})}
+    \State $(\mathbf{l}_{\text{pol}}, H_{\text{pol}}, R_{\text{pol}}) \gets \textsc{MultiTradeoffPolish\_C}(\mathrm{Ev}_{2G_0}, \mathbf{l}_{\text{fine}}, P, \lambda_c)$
+    \If{$J(H_{\text{pol}}, R_{\text{pol}}) < J^*$} update $(\mathbf{l}^*, \HPWL^*, \RUDY^*, J^*)$ \EndIf
+\EndFor
+\State \Return $(\mathbf{l}^*, \HPWL^*, \RUDY^*)$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[t]
+\caption{Native C Multi-Tradeoff Fine-Grid Polish (\texttt{post\_local\_search\_c})}
+\label{alg:polish}
+\scriptsize
+\begin{algorithmic}[1]
+\Require Legal $\mathbf{l}$ on $(G_1, g_{s,1})=(2G_0, g_{s,0}/2)$, canonical $(G_0, g_{s,0})$, passes $P=2$, $\lambda_c \ge 0$, $(\HPWL_{\text{ref}}, \RUDY_{\text{ref}})$
+\Ensure Polished zero-overlap $\mathbf{l}$, exact $\HPWL$, $\RUDY_{\text{top5}}$, $\RUDY_{\text{top10}}$
+\State Build occupancy $O[G_1][G_1]$, initial $\HPWL$, canonical RUDY $R[G_0][G_0]$, and $J_{\text{cur}}$~\eqref{eq:composite}
+\For{$p = 1$ to $P$}
+    \State Draw shuffled macro order $\pi$ of $\{1, \dots, M\}$
+    \For{each $i \in \pi$}
+        \State Remove $m_i$ from $O$; rebuild 2D integral image $S_O$
+        \State Compute separable 1D HPWL masks $W_x, W_y$ over incident nets
+        \If{$\lambda_c = 0$}
+            \State $(u^*, v^*) \gets \arg\min_{(u,v)\,\text{legal}} [W_x[u] + W_y[v]]$ via $O(1)$ $S_O$ query
+            \State Move $m_i \to (u^*, v^*)$; update $O$ and $\HPWL$
+        \Else
+            \State Build integral image $S_R$ of $R$; compute $w_{\text{base}}$~\eqref{eq:wbase}
+            \State Single scan over legal $(u,v)$ tracking 3 Pareto candidates $c_r = \arg\min [W_x[u] + W_y[v] + \beta_r \bar{C}_i(u,v)]$ for $\beta_r \in \{0, w_{\text{base}}, 3w_{\text{base}}\}$
+            \State Evaluate exact $(\HPWL_r, \RUDY_{\text{top5},r})$ and $J_r$ for distinct $c_r$
+            \State $c^* \gets \arg\min_r J_r$
+            \If{$J(c^*) < J_{\text{cur}}$} commit $m_i \to c^*$; update $O, R, \HPWL, J_{\text{cur}}$
+            \Else\ restore $m_i$ to its previous location in $O$
+            \EndIf
+        \EndIf
+    \EndFor
+\EndFor
+\State \Return $(\mathbf{l}, \HPWL, \RUDY_{\text{top5}}, \RUDY_{\text{top10}})$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Computational and Memory Complexity Analysis}
+Reference Python WireMask~\cite{shi2023wiremask} requires $O(M^2 G_0^2 + |\mathcal{E}_m| G_0^2)$ per evaluation. Our native C evaluator reduces Stage-1 complexity to \textbf{$O(M G_0^2 + \bar{p}|\mathcal{E}_m| G_0)$} (where $\bar{p}$ is average macro pin count per net), eliminating a factor of $M$ on overlap checks and $G_0$ on wire-mask accumulation and yielding $420\times$--$900\times$ speedup. In Stage~2, each pass on $G_1 = 2G_0$ takes $O(4 M G_0^2 + 2\bar{p}|\mathcal{E}_m| G_0)$ for $\lambda_c = 0$, plus up to $O(3(|\mathcal{E}_m| + G_0^2))$ per macro when $\lambda_c > 0$; across $K=3$ elites and $P=2$ passes, Stage~2 completes in 0.4--3.5~s ($\lambda_c = 0$) and 3.7--20.0~s ($\lambda_c > 0$) even on \texttt{bigblue3} ($468 \times 468$). All C buffers scale as $O(G_1^2 + M + \bar{p}|\mathcal{E}_m|)$, consuming \textbf{$<$4~MB} per process.
+
+% ============================================================================
+% Section 6: Experimental Setup and Verification Protocol
+% ============================================================================
+\section{Experimental Setup and Verification Protocol}
+\label{sec:setup}
+
+\subsection{Benchmarks, Hardware, and Software Stack}
+We evaluate on all six industrial ISPD2005 benchmarks~\cite{nam2005ispd} from the primary benchmark suite of~\cite{shi2023wiremask}: \texttt{adaptec1--4}, \texttt{bigblue1}, and \texttt{bigblue3} ($543$--$1,329$ macros, Table~\ref{tab:benchmarks}). All experiments ran on a single Apple Silicon ARM64 workstation (8 CPU cores, Python 3.11, NumPy/SciPy, \texttt{clang 21.0.0 -O3}), executing up to 7 deterministic seed workers in parallel. Reported per-run runtimes reflect single-process CPU execution.
+
+\subsection{Evaluation Suites and Fairness Accounting}
+We execute five suites totaling \textbf{820,000+ exact WireMask evaluations} plus downstream mixed-size DREAMPlace evaluations:
+\begin{enumerate}
+    \item \textbf{Main 7-Variant, 10-Seed $2 \times 3$ Factorial Suite (420 Runs):} Compares 7 variants across 6 ISPD2005 chips $\times$ 10 matched seeds (\texttt{2023--2032}) at $E_{\max} = 1,000$ Stage-1 evaluations under identical physical HPWL and canonical $(G_0, g_{s,0})$ RUDY: \texttt{WireMask-EA} ($G_0$ + 2-pass Post-LS~\cite{shi2023wiremask}), \texttt{EA+C2F} (\texttt{WireMask-EA} + identical Theorem~\ref{thm:upsampling} $2G_0$ polish, $\lambda_c=0$), \texttt{EA+C2F-CA} (\texttt{WireMask-EA} + $\lambda_c=0.10$ composite objective and identical $2G_0$ polish), \texttt{VarA} (Fixed-$G_0$ \texttt{WaOA-Adaptive}, $\lambda_c=0$), \texttt{VarB} (C2F-\texttt{WaOA}, $2G_0, \lambda_c=0$), \texttt{VarC1} (C2F-CA-\texttt{WaOA}, $2G_0, \lambda_c=0.10$), and \texttt{VarC2} (C2F-CA-\texttt{WaOA}, $2G_0, \lambda_c=0.20$).
+    \item \textbf{Fixed-$G_0$ Multi-Budget Scaling (120 Runs, 25.4~min):} Compares \texttt{WireMask-RS}, \texttt{WireMask-EA}, \texttt{WaOA-raw} (direct \texttt{WOA.m} port~\cite{trojovsky2023waoa}), and \texttt{WaOA-Adaptive} across 6 chips $\times$ 5 seeds (\texttt{2023--2027}) at 0.3k, 1k, 2k, and 2k + Post-LS evaluations.
+    \item \textbf{Active-Mask, Operator, and Inside-Mask Ablations:} (a)~10-seed \texttt{WireMask-EA + active\_mask} control (zero WaOA phases) on \texttt{adaptec1} and high-neutrality \texttt{adaptec3}, \texttt{adaptec4}, and \texttt{bigblue3} (1,000 evals); (b)~10-variant \texttt{adaptec1} operator ablation (3 seeds, 300 evals) plus 5-way 300-eval online $P(\text{subspace})$ traces; and (c)~6-chip, 5-seed inside-mask vs.\ post-decode RUDY comparison (500 evals, Table~\ref{tab:insidemask}).
+    \item \textbf{Held-Out Generalization Test (\texttt{bigblue4}, 30 Runs):} Evaluates 6 variants (\texttt{WireMask-EA}, \texttt{EA+C2F}, \texttt{EA+C2F-CA}, \texttt{VarA}, \texttt{VarB}, \texttt{VarC1}) across 5 seeds (\texttt{2023--2027}, 1,000 evals) on unseen \texttt{bigblue4} under the standard top-1,024 largest macros protocol with \emph{identical} Table~\ref{tab:hyperparams} hyperparameters and zero retuning.
+    \item \textbf{Downstream 10-Seed Mixed-Size DREAMPlace Validation (180 Runs):} To eliminate single-seed selection bias and achieve full $n=10$ statistical power, we export Bookshelf \texttt{.pl} floorplans (\texttt{/FIXED} macros) for all ten matched seeds (\texttt{2023--2032}, with \texttt{2028--2032} executed as a pre-registered confirmatory holdout under DREAMPlace's stock \texttt{stop\_overflow} $\le 0.07$ criterion) across all six ISPD2005 circuits and the three core variants (\texttt{WireMask-EA}, \texttt{VarB}, \texttt{VarC1}; 180 layouts total), and run full deterministic DREAMPlace~\cite{lin2021dreamplace} standard-cell global placement, Abacus legalization, and detailed placement (\texttt{test/ispd2005/<chip>.json}, \texttt{gpu=0}, deterministic flag enabled) inside an ARM64 Ubuntu~22.04 container (\texttt{PyTorch 2.1.2}), verifying \texttt{rc=0}, completed detailed placement, and exact zero macro displacement (\texttt{fixed\_macros\_moved = 0}) on all 180 runs.
+\end{enumerate}
+
+\textbf{Fairness and Budget Accounting:} Every variant in Suite~1 shares the identical 1,000-evaluation Stage-1 cap. \texttt{WireMask-EA} (and \texttt{EA+C2F} / \texttt{EA+C2F-CA}) preserves Shi et al.'s 100-sample initialization (\texttt{init\_round = 100}), while \texttt{WaOA-Adaptive} uses a 50-sample screening pool (\texttt{init\_wa = 50}). Crucially, \texttt{EA+C2F} and \texttt{EA+C2F-CA} receive the \emph{exact same} $K=3$ diverse elite archive, Theorem~\ref{thm:upsampling} $G_0 \to 2G_0$ lift, and 2-pass C polish (\texttt{post\_local\_search\_c}) as \texttt{VarB} and \texttt{VarC1}, cleanly separating Stage-1 optimizer quality from Stage-2 fine-grid refinement. Note also that our $420\times$--$900\times$ runtime speedup is an implementation speedup against the unoptimized Python evaluator of~\cite{shi2023wiremask}; all head-to-head runtime comparisons in Suite~1 run on the exact same C evaluator and CPU hardware.
+
+\subsection{Statistical Testing Protocol}
+Following~\cite{derrac2011nonparametric}, we evaluate significance at $\alpha = 0.05$ using four properly matched non-parametric statistics: (1)~the \emph{omnibus Friedman test} ($\chi^2_F$) computed strictly on the \textbf{6 independent circuit means} (avoiding pseudo-replication across nested chip--seed observations); (2)~as our \textbf{primary pairwise test}, the exact two-sided \emph{seed-paired Wilcoxon signed-rank test} across the 10 matched seeds (\texttt{2023--2032}) with \emph{Holm--Bonferroni FWER adjustment} across the $m=6$ circuits (noting that at $n=10$, the exact discrete floor of a two-sided signed-rank test is $p = 2/2^{10} = 0.00195 \approx 0.0020$, giving $p_{\text{Holm}} \ge 0.0117$ for $m=6$); (3)~controlled-suite average Friedman ranks; and (4)~Cliff's Delta ($\delta \in [-1, +1]$) effect size~\cite{cliff1993dominance} ($|\delta| \ge 0.474$ large; $\delta = +1.00$ complete dominance).
+
+\subsection{UCLA Bookshelf Export and Integer-Pitch Discrepancy Audit}
+We export macro floorplans into UCLA Bookshelf \texttt{.pl} format marking all $M$ macros \texttt{/FIXED}. On \texttt{bigblue3} ($g_{s,0} = 119$), $2\times$ upsampling yields a half-integer pitch $g_{s,1} = 59.5$; standard banker's rounding (\texttt{round()}) caused 1-unit boundary collisions between adjacent macros, which we resolved via monotone truncation \texttt{int(math.floor(l * g\_s))}, ensuring $\lfloor (l+\tilde{w})g_s \rfloor - \lfloor l g_s \rfloor \ge w_i$ and exact 0 physical overlaps. Because floor integerization shifts odd-$l$ macro edges by $0.5$ units relative to Theorem~\ref{thm:upsampling}'s exact arithmetic, we audited every exported \texttt{.pl} file directly against the floating-point evaluator: all five integer-pitch circuits (\texttt{adaptec1--4}, \texttt{bigblue1}) exhibit \textbf{exact 0.00000\% HPWL discrepancy}, while \texttt{bigblue3}'s $2G_0$ exports shift by only \textbf{$+0.0055\%$ (\texttt{VarB}), $+0.0025\%$ (\texttt{VarC1}), and $-0.0041\%$ (\texttt{VarC2})} ($<6$ parts in $10^5$) with exact 0 physical overlaps across every run and export.
+
+% ============================================================================
+% Section 7: Experimental Results and Analysis
+% ============================================================================
+\section{Experimental Results and Analysis}
+\label{sec:results}
+
+\subsection{Main 7-Variant, 10-Seed \texorpdfstring{$2 \times 3$}{2x3} Factorial Ablation (1,000 Evals)}
+Omnibus Friedman tests computed strictly on the \textbf{6 independent circuit means} confirm highly significant differences across all 7 variants on both objectives: Macro HPWL yields $\chi^2_F = 24.86$ ($p = 0.00036$) and canonical Top-5\% RUDY yields $\chi^2_F = 30.57$ ($p = 0.000031$). Tables~\ref{tab:ranks10} and~\ref{tab:main10} report controlled-suite average ranks, Holm--Bonferroni-adjusted matched-seed Wilcoxon signed-rank W/L/T records, and complete per-circuit results across the full $2 \times 3$ factorial (\texttt{WireMask-EA} vs.\ \texttt{WaOA-Adaptive} $\times$ $\{G_0,\; 2G_0\;\lambda_c=0,\; 2G_0\;\lambda_c=0.10\}$ plus \texttt{VarC2}), illustrated in Fig.~\ref{fig:pareto}.
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Controlled 7-variant average ranks and Holm--Bonferroni-adjusted matched-seed Wilcoxon signed-rank W/L/T vs.\ \texttt{WireMask-EA} ($G_0$) across 6 ISPD2005 chips (10 matched seeds, 1,000 evals, $\alpha = 0.05$).}
+\label{tab:ranks10}
+\scriptsize
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Variant (Controlled Suite)} & \textbf{HPWL Avg.\ Rank} & \textbf{HPWL W/L/T (Holm)} & \textbf{Top-5\% RUDY Rank} & \textbf{Top-5\% RUDY W/L/T (Holm)} & \textbf{Combined Rank} \\
+\midrule
+\texttt{WireMask-EA} ($G_0$+LS, baseline) & 6.33 & ref & 6.17 & ref & 6.25 \\
+\texttt{EA+C2F}: \texttt{WireMask-EA} ($2G_0, \lambda_c=0$) & 3.17 & \textbf{6 / 0 / 0} & 6.00 & 2 / \textbf{2} / 2 & 4.58 \\
+\texttt{EA+C2F-CA}: \texttt{WireMask-EA} ($2G_0, \lambda_c=0.10$) & 5.33 & 3 / 0 / 3 & 2.83 & \textbf{6 / 0 / 0} & 4.08 \\
+\midrule
+\texttt{VarA}: Fixed-$G_0$ \texttt{WaOA-Adaptive} ($\lambda_c=0$) & 4.67 & 3 / 0 / 3 & 4.83 & 1 / 0 / 5 & 4.75 \\
+\texttt{VarB}: C2F-\texttt{WaOA-Adaptive} ($2G_0, \lambda_c=0$) & \textbf{1.17} & \textbf{5 / 0 / 1} & 5.00 & 3 / \textbf{2} / 1 & 3.08 \\
+\textbf{\texttt{VarC1}: C2F-CA-\texttt{WaOA} ($2G_0, \lambda_c=0.10$)} & \textbf{2.50} & \textbf{3 / 0 / 3}$^\dagger$ & \textbf{2.00} & \textbf{6 / 0 / 0} & \textbf{2.25 (\#1)} \\
+\texttt{VarC2}: C2F-CA-\texttt{WaOA} ($2G_0, \lambda_c=0.20$) & 4.83 & 2 / \textbf{1} / 3 & \textbf{1.17} & \textbf{6 / 0 / 0} & 3.00 \\
+\bottomrule
+\end{tabular}}
+\vspace{2pt}
+{\raggedright\scriptsize Omnibus Friedman test on the 6 circuit means: HPWL $\chi^2_F=24.86$ ($p=0.00036$); Top-5\% RUDY $\chi^2_F=30.57$ ($p=0.000031$). All W/L/T counts use matched-seed exact Wilcoxon signed-rank tests with Holm--Bonferroni FWER correction ($m=6$). $^\dagger$\texttt{VarC1} achieves 3/6 Holm-adjusted HPWL wins (\texttt{adaptec3/4/bigblue3}, $p_{\text{Holm}}=0.0117$; \texttt{adaptec1} unadjusted $p=0.0273, p_{\text{Holm}}=0.0820$), while \texttt{bigblue1} has a non-significant $+0.73\%$ HPWL increase ($\delta=-0.36, p_{\text{Holm}}=0.3867$). Directly comparing \texttt{VarC1} vs.\ \texttt{EA+C2F-CA} (identical $2G_0, \lambda_c=0.10$), \texttt{VarC1} achieves lower mean HPWL on 6/6 circuits (Holm-significant on \texttt{adaptec4} and \texttt{bigblue3}, $p_{\text{Holm}}=0.0117$) and lower Top-5\% RUDY on \texttt{adaptec3} ($p_{\text{Holm}}=0.0234$).\par}
+\end{table*}
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Full 7-variant, 10-seed $2 \times 3$ factorial comparison on ISPD2005 (1,000 evals) --- Macro HPWL ($\times 10^5$), canonical Top-5\% / Top-10\% RUDY, matched-seed paired Wilcoxon signed-rank $p_{\text{Holm}}$ vs.\ \texttt{WireMask-EA} ($G_0$) (and vs.\ same-grid \texttt{EA} control in parentheses), and mean runtime.}
+\label{tab:main10}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+\textbf{Chip} & \textbf{Variant} & \textbf{HPWL ($\times 10^5$)} & \textbf{HPWL Imp.} & \textbf{Top-5\% RUDY} & \textbf{T5 Imp.} & \textbf{Top-10\%} & \textbf{$p^{\text{Holm}}_{\text{HPWL}}$ vs EA (\emph{same-arm})} & \textbf{$p^{\text{Holm}}_{\text{T5}}$ vs EA (\emph{same-arm})} & \textbf{Time} \\
+\midrule
+\multirow{7}{*}{\texttt{adaptec1}} & \texttt{WireMask-EA} ($G_0$) & $5.93 \pm 0.09$ & ref & $5.23 \pm 1.31$ & ref & 2.90 & --- & --- & 25.6 s \\
+ & \texttt{EA+C2F} ($2G_0, 0.0$) & $5.80 \pm 0.08$ & $+2.14\%$ & $5.35 \pm 1.29$ & $-2.2\%$ & 2.95 & \textbf{0.0117} (\emph{---}) & 0.1289 (\emph{---}) & 21.1 s \\
+ & \texttt{EA+C2F-CA} ($2G_0, 0.10$) & $5.87 \pm 0.10$ & $+1.01\%$ & $3.41 \pm 0.28$ & $+34.8\%$ & 1.99 & 0.2109 (\emph{---}) & \textbf{0.0117} (\emph{---}) & 25.1 s \\
+ & \texttt{VarA} ($G_0, 0.0$) & $5.90 \pm 0.09$ & $+0.44\%$ & $4.43 \pm 1.17$ & $+15.4\%$ & 2.50 & 1.0000 (\emph{1.0000}) & 0.8008 (\emph{0.8008}) & 22.7 s \\
+ & \texttt{VarB} ($2G_0, 0.0$) & $\mathbf{5.77 \pm 0.07}$ & $\mathbf{+2.70\%}$ & $4.63 \pm 1.12$ & $+11.5\%$ & 2.60 & \textbf{0.0117} (\emph{0.5508}) & 0.4316 (\emph{0.8008}) & 23.1 s \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & $5.82 \pm 0.07$ & $+1.86\%$ & $\mathbf{3.36 \pm 0.32}$ & $\mathbf{+35.7\%}$ & 1.97 & 0.0820 (\emph{0.7500}) & \textbf{0.0117} (\emph{1.0000}) & 26.1 s \\
+ & \texttt{VarC2} ($2G_0, 0.20$) & $5.86 \pm 0.07$ & $+1.19\%$ & $\mathbf{3.27 \pm 0.37}$ & $\mathbf{+37.6\%}$ & 1.93 & 0.1934 (\emph{---}) & \textbf{0.0117} (\emph{---}) & 24.6 s \\
+\midrule
+\multirow{7}{*}{\texttt{adaptec2}} & \texttt{WireMask-EA} ($G_0$) & $51.34 \pm 3.16$ & ref & $66.30 \pm 8.63$ & ref & 40.06 & --- & --- & 20.7 s \\
+ & \texttt{EA+C2F} ($2G_0, 0.0$) & $50.01 \pm 2.99$ & $+2.58\%$ & $88.35 \pm 13.41$ & $\mathbf{-33.2\%}$ & 51.02 & \textbf{0.0195} (\emph{---}) & 0.0117$^{(-)}$ (\emph{---}) & 21.0 s \\
+ & \texttt{EA+C2F-CA} ($2G_0, 0.10$) & $50.78 \pm 3.54$ & $+1.09\%$ & $55.81 \pm 6.04$ & $+15.8\%$ & 34.34 & 0.5566 (\emph{---}) & \textbf{0.0117} (\emph{---}) & 24.9 s \\
+ & \texttt{VarA} ($G_0, 0.0$) & $50.30 \pm 1.68$ & $+2.02\%$ & $65.29 \pm 4.94$ & $+1.5\%$ & 38.75 & 1.0000 (\emph{1.0000}) & 1.0000 (\emph{1.0000}) & 20.1 s \\
+ & \texttt{VarB} ($2G_0, 0.0$) & $\mathbf{47.28 \pm 2.06}$ & $\mathbf{+7.90\%}$ & $89.04 \pm 15.45$ & $\mathbf{-34.3\%}$ & 49.97 & \textbf{0.0195} (\emph{0.3926}) & 0.0117$^{(-)}$ (\emph{1.0000}) & 22.6 s \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & $49.35 \pm 2.96$ & $+3.87\%$ & $\mathbf{54.41 \pm 6.53}$ & $\mathbf{+17.9\%}$ & 33.00 & 0.3867 (\emph{0.7500}) & \textbf{0.0273} (\emph{1.0000}) & 28.4 s \\
+ & \texttt{VarC2} ($2G_0, 0.20$) & $52.52 \pm 3.21$ & $-2.30\%$ & $\mathbf{51.85 \pm 7.06}$ & $\mathbf{+21.8\%}$ & 32.34 & 0.3750 (\emph{---}) & \textbf{0.0117} (\emph{---}) & 28.5 s \\
+\midrule
+\multirow{7}{*}{\texttt{adaptec3}} & \texttt{WireMask-EA} ($G_0$) & $59.13 \pm 1.19$ & ref & $97.66 \pm 7.94$ & ref & 58.75 & --- & --- & 16.2 s \\
+ & \texttt{EA+C2F} ($2G_0, 0.0$) & $57.21 \pm 1.25$ & $+3.25\%$ & $89.37 \pm 7.14$ & $+8.5\%$ & 54.13 & \textbf{0.0117} (\emph{---}) & \textbf{0.0117} (\emph{---}) & 14.9 s \\
+ & \texttt{EA+C2F-CA} ($2G_0, 0.10$) & $57.98 \pm 1.42$ & $+1.95\%$ & $71.91 \pm 5.93$ & $+26.4\%$ & 44.87 & \textbf{0.0234} (\emph{---}) & \textbf{0.0117} (\emph{---}) & 17.5 s \\
+ & \texttt{VarA} ($G_0, 0.0$) & $57.71 \pm 1.59$ & $+2.41\%$ & $91.70 \pm 8.24$ & $+6.1\%$ & 55.29 & \textbf{0.0117} (\emph{0.0117}) & 0.8008 (\emph{0.8008}) & 16.3 s \\
+ & \texttt{VarB} ($2G_0, 0.0$) & $\mathbf{55.78 \pm 1.63}$ & $\mathbf{+5.66\%}$ & $85.47 \pm 5.44$ & $+12.5\%$ & 51.86 & \textbf{0.0117} (\emph{0.0781}) & \textbf{0.0117} (\emph{1.0000}) & 16.2 s \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & $56.57 \pm 1.29$ & $+4.33\%$ & $\mathbf{64.93 \pm 2.35}$ & $\mathbf{+33.5\%}$ & 41.04 & \textbf{0.0117} (\emph{0.0781}) & \textbf{0.0117} (\emph{\textbf{0.0234}}) & 20.3 s \\
+ & \texttt{VarC2} ($2G_0, 0.20$) & $57.83 \pm 2.01$ & $+2.20\%$ & $\mathbf{57.81 \pm 4.09}$ & $\mathbf{+40.8\%}$ & 37.36 & 0.3203 (\emph{---}) & \textbf{0.0117} (\emph{---}) & 18.9 s \\
+\midrule
+\multirow{7}{*}{\texttt{adaptec4}} & \texttt{WireMask-EA} ($G_0$) & $60.34 \pm 0.97$ & ref & $180.00 \pm 15.13$ & ref & 109.63 & --- & --- & 29.4 s \\
+ & \texttt{EA+C2F} ($2G_0, 0.0$) & $57.27 \pm 1.07$ & $+5.09\%$ & $164.98 \pm 13.16$ & $+8.3\%$ & 97.88 & \textbf{0.0117} (\emph{---}) & \textbf{0.0117} (\emph{---}) & 25.4 s \\
+ & \texttt{EA+C2F-CA} ($2G_0, 0.10$) & $58.07 \pm 1.35$ & $+3.76\%$ & $134.54 \pm 7.13$ & $+25.3\%$ & 79.78 & \textbf{0.0234} (\emph{---}) & \textbf{0.0117} (\emph{---}) & 28.4 s \\
+ & \texttt{VarA} ($G_0, 0.0$) & $58.45 \pm 1.04$ & $+3.14\%$ & $170.44 \pm 11.17$ & $+5.3\%$ & 102.81 & \textbf{0.0117} (\emph{0.0117}) & 0.8008 (\emph{0.8008}) & 28.8 s \\
+ & \texttt{VarB} ($2G_0, 0.0$) & $\mathbf{55.54 \pm 0.88}$ & $\mathbf{+7.96\%}$ & $157.77 \pm 7.52$ & $+12.3\%$ & 94.14 & \textbf{0.0117} (\emph{\textbf{0.0117}}) & \textbf{0.0117} (\emph{0.8008}) & 29.6 s \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & $56.12 \pm 0.85$ & $+6.99\%$ & $\mathbf{129.12 \pm 7.93}$ & $\mathbf{+28.3\%}$ & 76.13 & \textbf{0.0117} (\emph{\textbf{0.0117}}) & \textbf{0.0117} (\emph{0.9297}) & 32.5 s \\
+ & \texttt{VarC2} ($2G_0, 0.20$) & $56.33 \pm 1.01$ & $+6.65\%$ & $\mathbf{114.64 \pm 8.70}$ & $\mathbf{+36.3\%}$ & 68.14 & \textbf{0.0117} (\emph{---}) & \textbf{0.0117} (\emph{---}) & 31.5 s \\
+\midrule
+\multirow{7}{*}{\texttt{bigblue1}} & \texttt{WireMask-EA} ($G_0$) & $2.14 \pm 0.02$ & ref & $1.17 \pm 0.08$ & ref & 0.61 & --- & --- & 26.5 s \\
+ & \texttt{EA+C2F} ($2G_0, 0.0$) & $2.13 \pm 0.02$ & $+0.23\%$ & $1.66 \pm 0.20$ & $\mathbf{-41.3\%}$ & 0.85 & \textbf{0.0117} (\emph{---}) & 0.0117$^{(-)}$ (\emph{---}) & 22.7 s \\
+ & \texttt{EA+C2F-CA} ($2G_0, 0.10$) & $2.17 \pm 0.03$ & $-1.26\%$ & $0.89 \pm 0.17$ & $+24.1\%$ & 0.49 & 0.1934 (\emph{---}) & \textbf{0.0117} (\emph{---}) & 24.0 s \\
+ & \texttt{VarA} ($G_0, 0.0$) & $2.13 \pm 0.01$ & $+0.36\%$ & $1.16 \pm 0.09$ & $+1.3\%$ & 0.60 & 1.0000 (\emph{1.0000}) & 1.0000 (\emph{1.0000}) & 25.0 s \\
+ & \texttt{VarB} ($2G_0, 0.0$) & $\mathbf{2.12 \pm 0.01}$ & $\mathbf{+0.69\%}$ & $1.61 \pm 0.19$ & $\mathbf{-37.6\%}$ & 0.83 & 0.1309 (\emph{0.5508}) & 0.0117$^{(-)}$ (\emph{1.0000}) & 28.5 s \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & $2.15 \pm 0.02$ & $-0.73\%$ & $0.91 \pm 0.12$ & $+22.1\%$ & 0.50 & 0.3867 (\emph{0.0781}) & \textbf{0.0117} (\emph{1.0000}) & 28.8 s \\
+ & \texttt{VarC2} ($2G_0, 0.20$) & $2.18 \pm 0.02$ & $-2.16\%$ & $\mathbf{0.79 \pm 0.09}$ & $\mathbf{+32.3\%}$ & 0.46 & 0.0117$^{(-)}$ (\emph{---}) & \textbf{0.0117} (\emph{---}) & 28.9 s \\
+\midrule
+\multirow{7}{*}{\texttt{bigblue3}} & \texttt{WireMask-EA} ($G_0$) & $59.09 \pm 3.24$ & ref & $45.67 \pm 6.45$ & ref & 24.13 & --- & --- & 99.3 s \\
+ & \texttt{EA+C2F} ($2G_0, 0.0$) & $48.34 \pm 2.51$ & $+18.19\%$ & $43.42 \pm 5.73$ & $+4.9\%$ & 22.78 & \textbf{0.0117} (\emph{---}) & 0.1289 (\emph{---}) & 97.9 s \\
+ & \texttt{EA+C2F-CA} ($2G_0, 0.10$) & $51.42 \pm 3.02$ & $+12.98\%$ & $28.13 \pm 2.42$ & $+38.4\%$ & 15.32 & \textbf{0.0234} (\emph{---}) & \textbf{0.0117} (\emph{---}) & 116.4 s \\
+ & \texttt{VarA} ($G_0, 0.0$) & $52.28 \pm 4.57$ & $+11.53\%$ & $37.54 \pm 4.09$ & $+17.8\%$ & 19.96 & \textbf{0.0117} (\emph{0.0117}) & \textbf{0.0352} (\emph{0.0352}) & 95.0 s \\
+ & \texttt{VarB} ($2G_0, 0.0$) & $43.58 \pm 3.24$ & $+26.26\%$ & $36.09 \pm 2.46$ & $+21.0\%$ & 19.05 & \textbf{0.0117} (\emph{0.0684}) & \textbf{0.0117} (\emph{0.0820}) & 98.4 s \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & $\mathbf{42.79 \pm 2.31}$ & $\mathbf{+27.58\%}$ & $\mathbf{25.80 \pm 1.81}$ & $\mathbf{+43.5\%}$ & 13.83 & \textbf{0.0117} (\emph{\textbf{0.0117}}) & \textbf{0.0117} (\emph{0.5273}) & 115.0 s \\
+ & \texttt{VarC2} ($2G_0, 0.20$) & $45.97 \pm 2.17$ & $+22.21\%$ & $26.65 \pm 1.21$ & $+41.7\%$ & 14.30 & \textbf{0.0117} (\emph{---}) & \textbf{0.0117} (\emph{---}) & 114.4 s \\
+\bottomrule
+\end{tabular}}
+\vspace{2pt}
+{\raggedright\scriptsize All 420 runs verified exact 0 macro overlaps. $p^{\text{Holm}}$ columns report matched-seed exact Wilcoxon signed-rank $p$-values after Holm--Bonferroni correction ($m=6$); parenthetical (\emph{same-arm}) tests compare \texttt{VarA} vs.\ \texttt{WireMask-EA}, \texttt{VarB} vs.\ \texttt{EA+C2F}, and \texttt{VarC1} vs.\ \texttt{EA+C2F-CA}. In \texttt{Imp.} columns, $+$ denotes reduction vs.\ \texttt{WireMask-EA} ($G_0$); $^{(-)}$ marks Holm-significant degradation.\par}
+\end{table*}
+
+\begin{figure*}[width=\textwidth,pos=t,align=\centering]
+\centering
+\includegraphics[width=\textwidth]{figures/c2f_ca_pareto.pdf}
+\caption{Mean $\pm 1$ std physical Macro HPWL ($\times 10^5$) vs.\ canonical Top-5\% RUDY congestion across 10 matched seeds (1,000 evals) for all seven controlled variants on ISPD2005 (lower-left is better). \texttt{VarC1} ($\lambda_c = 0.10$) occupies the balanced HPWL--RUDY Pareto knee (\#1 combined rank 2.25), avoiding the fine-grid congestion spikes triggered by pure-HPWL \texttt{EA+C2F} and \texttt{VarB} on \texttt{adaptec2} and \texttt{bigblue1}.}
+\label{fig:pareto}
+\end{figure*}
+
+Four clear structural conclusions emerge from the $2 \times 3$ factorial (Tables~\ref{tab:ranks10}--\ref{tab:main10} and Fig.~\ref{fig:pareto}):
+\begin{enumerate}
+    \item \textbf{Stage-2 Theorem~\ref{thm:upsampling} $G_0 \to 2G_0$ Polish Is an Optimizer-Agnostic Booster---and Triggers Universal Pure-HPWL Congestion Spikes:} Giving \texttt{WireMask-EA} the exact same $2G_0$ polish (\texttt{EA+C2F}, $\lambda_c=0$) significantly improves Macro HPWL on \textbf{6 of 6 circuits} ($p_{\text{Holm}} \le 0.0195$, including $-18.19\%$ on \texttt{bigblue3}, $59.09 \to 48.34 \times 10^5$, and $-5.09\%$ on \texttt{adaptec4}). Crucially, \texttt{EA+C2F} reproduces the \emph{exact same} Top-5\% RUDY congestion spikes as \texttt{VarB} on \texttt{adaptec2} ($+33.2\%$ vs.\ $+34.3\%$, $p_{\text{Holm}} = 0.0117$) and \texttt{bigblue1} ($+41.3\%$ vs.\ $+37.6\%$, $p_{\text{Holm}} = 0.0117$), proving that congestion spikes are an intrinsic artifact of pure-HPWL fine-grid packing rather than of \texttt{WaOA}.
+    \item \textbf{Canonical RUDY Knob ($\lambda_c = 0.10$) Works Across Both Optimizers:} Adding $\lambda_c = 0.10$ eliminates both spikes on \emph{both} \texttt{EA+C2F-CA} (6/6 Holm-significant RUDY wins, $-15.8\%$ to $-38.4\%$) and \texttt{VarC1} (6/6 Holm-significant RUDY wins, $-17.9\%$ to $-43.5\%$, $p_{\text{Holm}} \le 0.0273$).
+    \item \textbf{Clean Attribution of Stage-1 \texttt{WaOA-Adaptive} Under Identical $2G_0$ Refinement:} Comparing same-representation arms directly isolates the Stage-1 optimizer. At $2G_0, \lambda_c = 0$, \texttt{VarB} attains lower mean HPWL than \texttt{EA+C2F} on \textbf{6 of 6 circuits} (Holm-significant on \texttt{adaptec4}, $-3.02\%, p_{\text{Holm}}=0.0117, \delta=+0.80$; unadjusted $p=0.0195$ on \texttt{adaptec3} and $p=0.0137, -9.86\%$ on \texttt{bigblue3}, $43.58$ vs.\ $48.34 \times 10^5$). At $2G_0, \lambda_c = 0.10$, \texttt{VarC1} achieves lower mean HPWL than \texttt{EA+C2F-CA} on \textbf{6 of 6 circuits}---highlighted by \textbf{$-16.78\%$ on \texttt{bigblue3}} ($42.79$ vs.\ $51.42 \times 10^5$, $p_{\text{Holm}} = 0.0117$, $\delta = +1.00$), \textbf{$-3.36\%$ on \texttt{adaptec4}} ($p_{\text{Holm}} = 0.0117, \delta=+0.80$), and a simultaneous $-9.7\%$ Top-5\% RUDY win on \texttt{adaptec3} ($p_{\text{Holm}} = 0.0234$). On \texttt{bigblue3}, this cleanly decomposes \texttt{VarC1}'s $-27.58\%$ HPWL reduction over \texttt{WireMask-EA} ($G_0$): Theorem~\ref{thm:upsampling} $2G_0$ polishing contributes $-13.0\%$ (\texttt{EA+C2F-CA}: $59.09 \to 51.42$), and \texttt{WaOA-Adaptive} contributes an additional $-16.8\%$ ($51.42 \to 42.79$).
+    \item \textbf{HPWL--RUDY Tradeoff Knee (Not Strict Dominance):} \texttt{VarC1} ranks \#1 combined (\textbf{2.25}) across the 7 controlled variants with 6/6 Holm-significant Top-5\% RUDY wins and 3/6 Holm-significant Macro HPWL wins vs.\ \texttt{WireMask-EA} ($G_0$) (with a non-significant $+0.73\%$ HPWL increase on \texttt{bigblue1}, $\delta=-0.36$), while \texttt{VarB} still attains lower pure Macro HPWL on 5 of 6 chips at the cost of congestion spikes and \texttt{VarC2} ($\lambda_c=0.20$) pushes Top-5\% RUDY rank to 1.17 with a Holm-significant HPWL trade-off on \texttt{bigblue1}.
+\end{enumerate}
+
+\subsection{Stage-by-Stage Breakdown, Mechanism of Stage-2 Gains, and Effect Sizes}
+Table~\ref{tab:stage_breakdown} isolates Stage-1 vs.\ Stage-2 gains, best-seed HPWL, unadjusted paired Wilcoxon $p$-values, and Cliff's $\delta$ effect sizes vs.\ \texttt{WireMask-EA} ($G_0$). Comparing Table~\ref{tab:multires} against Table~\ref{tab:stage_breakdown} clarifies \emph{why} Stage-2 $2G_0$ polishing outperforms coarse-$G_0$ local search: two effects operate together---(a)~reclaiming quantized footprint dead space (0.6\%--7.8\% of die area, e.g., 7.8\% on \texttt{adaptec4} where Stage-2 gain jumps nearly $5\times$ from 1.23\% to 6.24\%), and (b)~quadrupling candidate legal placement coordinates ($4\times$ finer step size on $2G_0 \times 2G_0$), which enables large multi-macro cavity escapes even when freed area is moderate (on \texttt{bigblue3}, only 3.0\% quantized area is freed, yet Stage-2 gain jumps from 8.86\% to 23.65\%--24.03\%, reaching a best-seed HPWL of $38.26 \times 10^5$). On \texttt{bigblue3}, \texttt{VarC1} also improves Stage-1 HPWL over \texttt{VarA/VarB} ($56.05$ vs.\ $57.36 \times 10^5$) via anti-clustering regularization. Conversely, sparse \texttt{bigblue1} (27\% area, 409 macro nets, 0.6\% freed) is HPWL-saturated ($2.12$--$2.15 \times 10^5$), yet \texttt{VarC1} still cuts Top-5\% RUDY by 22.1\% ($\delta = +0.94$, $p_{\text{Holm}} = 0.0117$). Across all six circuits, \texttt{VarC1} achieves large Top-5\% RUDY effect sizes ($\delta \in [+0.70, +1.00]$) while adding only 0.5--15.7~s (+1.9\%--15.8\%) over \texttt{WireMask-EA} on the same C evaluator.
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Stage-1 $\to$ Stage-2 breakdown, best-seed HPWL, paired Wilcoxon signed-rank $p$-values, and Cliff's Delta ($\delta$) vs.\ \texttt{WireMask-EA} (10 seeds).}
+\label{tab:stage_breakdown}
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+\textbf{Chip} & \textbf{Variant} & \textbf{Stage-1 ($\times 10^5$)} & \textbf{Final ($\times 10^5$)} & \textbf{Stage-2 Gain} & \textbf{Best ($\times 10^5$)} & \textbf{Paired $p_{\text{HPWL}}$ / $p_{\text{T5}}$} & \textbf{Cliff's $\delta_{\text{HPWL}}$ / $\delta_{\text{T5}}$} \\
+\midrule
+\multirow{4}{*}{\texttt{adaptec1}} & \texttt{WireMask-EA} & 6.03 & 5.93 & +1.62\% & 5.84 & ref & ref \\
+ & \texttt{VarA} ($G_0$) & 5.98 & 5.90 & +1.36\% & 5.75 & 0.5566 / 0.1934 & $+0.16$ / $+0.32$ \\
+ & \texttt{VarB} ($2G_0, 0.0$) & 5.98 & \textbf{5.77} & \textbf{+3.60\%} & \textbf{5.65} & \textbf{0.0020} / 0.4316 & \textbf{+0.86} / $+0.22$ \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & 6.08 & \textbf{5.82} & \textbf{+4.24\%} & 5.71 & \textbf{0.0273} / \textbf{0.0020} & \textbf{+0.62} / \textbf{+0.90} \\
+\midrule
+\multirow{4}{*}{\texttt{adaptec2}} & \texttt{WireMask-EA} & 55.84 & 51.34 & +8.06\% & 47.27 & ref & ref \\
+ & \texttt{VarA} ($G_0$) & 55.04 & 50.30 & +8.62\% & 46.57 & 0.7695 / 0.7695 & $+0.14$ / $+0.00$ \\
+ & \texttt{VarB} ($2G_0, 0.0$) & 55.04 & \textbf{47.28} & \textbf{+14.10\%} & \textbf{43.82} & \textbf{0.0098} / 0.0020$^{(-)}$ & \textbf{+0.76} / $-0.86$ \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & 55.25 & \textbf{49.35} & \textbf{+10.68\%} & 44.65 & 0.3750 / \textbf{0.0273} & $+0.34$ / \textbf{+0.70} \\
+\midrule
+\multirow{4}{*}{\texttt{adaptec3}} & \texttt{WireMask-EA} & 60.45 & 59.13 & +2.18\% & 56.84 & ref & ref \\
+ & \texttt{VarA} ($G_0$) & 58.69 & 57.71 & +1.68\% & 55.12 & \textbf{0.0020} / 0.1602 & \textbf{+0.54} / $+0.36$ \\
+ & \texttt{VarB} ($2G_0, 0.0$) & 58.69 & \textbf{55.78} & \textbf{+4.96\%} & \textbf{53.49} & \textbf{0.0020} / \textbf{0.0020} & \textbf{+0.90} / \textbf{+0.78} \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & 59.33 & \textbf{56.57} & \textbf{+4.65\%} & 55.07 & \textbf{0.0020} / \textbf{0.0020} & \textbf{+0.84} / \textbf{+1.00} \\
+\midrule
+\multirow{4}{*}{\texttt{adaptec4}} & \texttt{WireMask-EA} & 61.16 & 60.34 & +1.34\% & 58.28 & ref & ref \\
+ & \texttt{VarA} ($G_0$) & 59.17 & 58.45 & +1.23\% & 56.73 & \textbf{0.0020} / 0.2324 & \textbf{+0.84} / $+0.40$ \\
+ & \texttt{VarB} ($2G_0, 0.0$) & 59.17 & \textbf{55.54} & \textbf{+6.14\%} & \textbf{54.21} & \textbf{0.0020} / \textbf{0.0059} & \textbf{+1.00} / \textbf{+0.82} \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & 59.86 & \textbf{56.12} & \textbf{+6.24\%} & 54.56 & \textbf{0.0020} / \textbf{0.0020} & \textbf{+1.00} / \textbf{+1.00} \\
+\midrule
+\multirow{4}{*}{\texttt{bigblue1}} & \texttt{WireMask-EA} & 2.15 & 2.14 & +0.50\% & 2.11 & ref & ref \\
+ & \texttt{VarA} ($G_0$) & 2.15 & 2.13 & +0.79\% & 2.10 & 0.3750 / 0.7695 & $+0.32$ / $+0.06$ \\
+ & \texttt{VarB} ($2G_0, 0.0$) & 2.15 & \textbf{2.12} & \textbf{+1.12\%} & \textbf{2.10} & 0.1309 / 0.0020$^{(-)}$ & $+0.40$ / $-1.00$ \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & 2.18 & 2.15 & +1.02\% & 2.11 & 0.1934 / \textbf{0.0020} & $-0.36$ / \textbf{+0.94} \\
+\midrule
+\multirow{4}{*}{\texttt{bigblue3}} & \texttt{WireMask-EA} & 65.68 & 59.09 & +10.03\% & 52.87 & ref & ref \\
+ & \texttt{VarA} ($G_0$) & 57.36 & 52.28 & +8.86\% & 45.97 & \textbf{0.0020} / \textbf{0.0059} & \textbf{+0.76} / \textbf{+0.74} \\
+ & \texttt{VarB} ($2G_0, 0.0$) & 57.36 & 43.58 & \textbf{+24.03\%} & 39.41 & \textbf{0.0020} / \textbf{0.0039} & \textbf{+1.00} / \textbf{+0.90} \\
+ & \textbf{\texttt{VarC1} ($2G_0, 0.10$)} & \textbf{56.05} & \textbf{42.79} & \textbf{+23.65\%} & \textbf{38.26} & \textbf{0.0020} / \textbf{0.0020} & \textbf{+1.00} / \textbf{+1.00} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\subsection{Qualitative Layout and Canonical RUDY Congestion Visualization}
+Fig.~\ref{fig:heatmaps} overlays best-seed macro floorplans on canonical $G_0 \times G_0$ RUDY congestion maps (shared per-row color scales) for \texttt{bigblue3} and \texttt{adaptec2}. On \texttt{bigblue3}, \texttt{WireMask-EA} traps dense macro nets in a bright central hotspot (HPWL $52.87 \times 10^5$, Top-5\% RUDY $60.5$); \texttt{VarB} compacts HPWL ($39.41 \times 10^5$) but retains a central white-hot bottleneck ($37.3$); and \texttt{VarC1} ($\lambda_c = 0.10$) disperses the core hotspot while lowering HPWL further (\textbf{$38.26 \times 10^5$}, \textbf{Top-5\% RUDY $23.3$}, a 61.5\% peak hotspot cut). On \texttt{adaptec2}, \texttt{VarB} visually exposes congestion blindness---igniting bright yellow routing corridors (Top-5\% RUDY $81.9$, +62.4\% spike)---which \texttt{VarC1} extinguishes cleanly ($46.2$, $-43.6\%$ vs.\ \texttt{VarB}) while keeping HPWL ($44.65 \times 10^5$) below \texttt{WireMask-EA} ($47.27 \times 10^5$).
+
+\begin{figure*}[width=\textwidth,pos=t,align=\centering]
+\centering
+\includegraphics[width=\textwidth]{figures/c2f_ca_layout_rudy_maps.pdf}
+\caption{Best-seed macro floorplans overlaid on canonical $G_0 \times G_0$ RUDY congestion heatmaps (shared per-row color scale) for \texttt{bigblue3} (top, 1,298 macros) and \texttt{adaptec2} (bottom, 566 macros). Green-framed \texttt{VarC1} ($\lambda_c = 0.10$) eliminates severe routing hotspots while delivering superior wirelength.}
+\label{fig:heatmaps}
+\end{figure*}
+
+\subsection{Cross-Literature Quantitative Comparison on ISPD2005}
+Table~\ref{tab:literature} situates our controlled 1,000-evaluation runs alongside peer-reviewed published ISPD2005 Macro HPWL ($\times 10^5$) results spanning packing, analytical, deep RL, and WireMask-BBO placers, explicitly including \texttt{EGPlace}~\cite{deng2025egplace} (ICML 2025). Because published methods differ in evaluation budgets, hardware, and whether macro positions remain constrained to integer WireMask grids, we deliberately \emph{do not} compute cross-protocol ranks in Table~\ref{tab:literature} (reporting ranks strictly inside our own controlled suites in Tables~\ref{tab:ranks10} and~\ref{tab:scale_ranks}). Two transparent comparisons stand out: (1)~against Shi et al.'s~\cite{shi2023wiremask} 1,000-minute \texttt{WireMask-EA + Post-LS} row (running the unoptimized Python evaluator), \texttt{VarB} improves Macro HPWL on 5 of 6 circuits and \texttt{VarC1} improves on 4 of 6 (margins $+1.2\%, -0.6\%, +1.5\%, +2.8\%, -1.9\%$, and $+24.0\%$ on \texttt{bigblue3}, where Table~\ref{tab:main10} shows Stage-2 $2G_0$ polishing and Stage-1 \texttt{WaOA-Adaptive} both contribute materially); and (2)~against \texttt{EGPlace}~\cite{deng2025egplace} (ICML 2025, $\sim$1k iterations), \texttt{VarC1} attains lower Macro HPWL on 3 of 6 circuits (\texttt{adaptec3} $56.57$ vs.\ $61.1$, \texttt{bigblue1} $2.15$ vs.\ $2.22$, and \texttt{bigblue3} $42.79$ vs.\ $50.9$--$52.4$), and \texttt{VarB} beats or matches \texttt{EGPlace} on 4 of 6, whereas \texttt{EGPlace}'s greedy repositioning mutation outperforms our decoder on \texttt{adaptec2} ($37.4$ vs.\ $49.35$) and matches \texttt{VarB} on \texttt{adaptec4} ($55.5$); similarly, \texttt{EfficientPlace}~\cite{geng2024efficientplace} (ICML 2024) reports \texttt{adaptec2} at $46.79 \times 10^5$. Rather than claiming universal pure-HPWL dominance over specialized repositioning operators, our contribution provides a controlled, exact-legality framework inside the canonical WireMask-BBO decoder with explicit Top-5\% RUDY congestion control, active-macro neutrality attribution, and verified multi-seed downstream mixed-size evaluation.
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Cross-literature ISPD2005 Macro HPWL ($\times 10^5$) context across placement paradigms (peer-reviewed published baselines~\cite{lai2022maskplace,lai2023chipformer,shi2023wiremask,deng2025egplace} vs.\ our controlled 1,000-eval runs). Because third-party budgets and decoding operators differ, ranks are omitted here and reported strictly inside our controlled suites (Tables~\ref{tab:ranks10} and~\ref{tab:scale_ranks}).}
+\label{tab:literature}
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llclrrrrrr@{}}
+\toprule
+\textbf{Method} & \textbf{Paradigm} & \textbf{0 Ov.} & \textbf{Reported Budget / Setup} & \texttt{adaptec1} & \texttt{adaptec2} & \texttt{adaptec3} & \texttt{adaptec4} & \texttt{bigblue1} & \texttt{bigblue3} \\
+\midrule
+SP-SA~\cite{murata1996spsa,shi2023wiremask} & Packing & Yes & SA (Hours) & $18.84 \pm 4.62$ & $117.36 \pm 8.73$ & $115.48 \pm 7.56$ & $120.03 \pm 4.25$ & $5.12 \pm 1.43$ & $164.70 \pm 19.55$ \\
+RePlAce~\cite{cheng2019replace,shi2023wiremask} & Analytical & No$^*$ & Minutes & $16.19 \pm 2.10$ & $153.26 \pm 29.01$ & $111.21 \pm 11.69$ & $37.64^* \pm 1.05$ & $2.45 \pm 0.06$ & $119.84 \pm 34.43$ \\
+DREAMPlace~\cite{lin2021dreamplace,shi2023wiremask} & Analytical & No$^*$ & Seconds (GPU) & $15.81 \pm 1.64$ & $140.79 \pm 26.73$ & $121.94 \pm 25.05$ & $37.41^* \pm 0.87$ & $2.44 \pm 0.06$ & $107.19 \pm 29.91$ \\
+Graph Place.~\cite{mirhoseini2021nature,shi2023wiremask} & Deep RL & Yes & GPU Train & $30.10 \pm 2.98$ & $351.71 \pm 38.20$ & $358.18 \pm 13.95$ & $151.42 \pm 9.72$ & $10.58 \pm 1.29$ & $357.48 \pm 47.83$ \\
+MaskPlace~\cite{lai2022maskplace,shi2023wiremask} & Visual RL & Yes & $\sim$200 min (GPU) & $6.38 \pm 0.35$ & $73.75 \pm 6.35$ & $84.44 \pm 3.60$ & $79.21 \pm 0.65$ & $2.39 \pm 0.05$ & $91.11 \pm 7.83$ \\
+ChiPFormer~\cite{lai2023chipformer,shi2023wiremask} & Offline Transf. & Yes & 2k evals (GPU) & $6.62 \pm 0.05$ & $67.10 \pm 5.46$ & $76.70 \pm 1.15$ & $68.80 \pm 1.59$ & $2.95 \pm 0.04$ & $72.92 \pm 2.56$ \\
+WireMask-RS+LS~\cite{shi2023wiremask} & WireMask BBO & Yes & 1,000 min (Py.\ CPU) & $5.99 \pm 0.06$ & $57.23 \pm 1.75$ & $59.22 \pm 0.40$ & $60.99 \pm 0.82$ & $2.17 \pm 0.01$ & $58.32 \pm 3.57$ \\
+WireMask-BO+LS~\cite{shi2023wiremask} & WireMask BBO & Yes & 1,000 min (Py.\ CPU) & $6.04 \pm 0.12$ & $54.24 \pm 2.92$ & $60.29 \pm 2.29$ & $62.96 \pm 1.16$ & $2.13 \pm 0.01$ & $63.87 \pm 8.26$ \\
+WireMask-EA+LS~\cite{shi2023wiremask} & WireMask BBO & Yes & 1,000 min (Py.\ CPU) & $5.89 \pm 0.07$ & $49.04 \pm 2.35$ & $57.41 \pm 1.04$ & $57.72 \pm 0.76$ & $\mathbf{2.11 \pm 0.01}$ & $56.29 \pm 5.23$ \\
+\midrule
+\texttt{EGPlace}~\cite{deng2025egplace} (ICML'25) & Reposition Evo. & Yes & $\sim$1k iters (Pub./Rerun) & $5.85$ ($5.72$) & $\mathbf{37.4}$ & $61.1$ & $\mathbf{55.5}$ & $2.22$ & $50.9$--$52.4$ \\
+\midrule
+\texttt{EA+C2F} (Ours, Ctrl.) & EA + $2G_0$ Polish & Yes & 1k evals (15--98 s C) & $5.80 \pm 0.08$ & $50.01 \pm 2.99$ & $57.21 \pm 1.25$ & $57.27 \pm 1.07$ & $2.13 \pm 0.02$ & $48.34 \pm 2.51$ \\
+\textbf{\texttt{VarB} (Ours, $\lambda_c=0$)} & \textbf{C2F Memetic} & \textbf{Yes} & \textbf{1k evals (16--98 s C)} & $\mathbf{5.77 \pm 0.07}$ & $47.28 \pm 2.06$ & $\mathbf{55.78 \pm 1.63}$ & $55.54 \pm 0.88$ & $2.12 \pm 0.01$ & $43.58 \pm 3.24$ \\
+\textbf{\texttt{VarC1} (Ours, $\lambda_c=0.10$)} & \textbf{C2F-CA Memetic} & \textbf{Yes} & \textbf{1k evals (20--115 s C)} & $5.82 \pm 0.07$ & $49.35 \pm 2.96$ & $56.57 \pm 1.29$ & $56.12 \pm 0.85$ & $2.15 \pm 0.02$ & $\mathbf{42.79 \pm 2.31}$ \\
+\bottomrule
+\end{tabular}}
+\vspace{2pt}
+{\raggedright\scriptsize $^*$Analytical methods relax hard non-overlap constraints during placement~\cite{shi2023wiremask}. Published \texttt{EfficientPlace}~\cite{geng2024efficientplace} (ICML'24) additionally reports \texttt{adaptec2} at $46.79 \times 10^5$.\par}
+\end{table*}
+
+\subsection{Fixed-\texorpdfstring{$G_0$}{G0} Multi-Budget Scaling (0.3k \texorpdfstring{$\to$}{->} 2k + Post-LS, 5 Seeds)}
+Tables~\ref{tab:scale_ranks}--\ref{tab:scale_hpwl} and Fig.~\ref{fig:scaling} isolate \texttt{WaOA-Adaptive} on fixed $G_0$ ($\lambda_c = 0$, no fine-grid lifting). Unadapted \texttt{WaOA-raw} beats \texttt{WireMask-EA} at 0.3k (rank 2.50 vs.\ 3.00) but plateaus by 2k (rank 2.83 vs.\ 2.00), whereas \texttt{WaOA-Adaptive} maintains average rank $1.17$--$1.33$ across 0.3k--2k + Post-LS. With $n=5$ seeds, statistical power is modest: at 2k evaluations \texttt{WaOA-Adaptive} records 1 significant win (\texttt{bigblue3}, $+16.21\%$, $p = 0.009$) and 5 statistical ties against \texttt{WireMask-EA} (note also that our C implementation of \texttt{WireMask-EA} reaches $57.65 \times 10^5$ on \texttt{bigblue3} in 233~s, approaching~\cite{shi2023wiremask}'s 1,000-minute Python score of $56.29 \times 10^5$ purely via C acceleration).
+
+\begin{table}[width=\linewidth,pos=t]
+\centering
+\caption{Fixed-$G_0$ average ranks and Wilcoxon W/L/T vs.\ \texttt{WireMask-EA} across budgets (6 chips, 5 seeds).}
+\label{tab:scale_ranks}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Method} & \textbf{0.3k} & \textbf{1k} & \textbf{2k} & \textbf{2k+LS} \\
+\midrule
+\texttt{WireMask-RS} & 3.33 (0/0/6) & 3.83 (0/2/4) & 3.83 (0/4/2) & 3.83 (0/3/3) \\
+\texttt{WireMask-EA} (ref) & 3.00 (ref) & 2.50 (ref) & 2.00 (ref) & 2.33 (ref) \\
+\texttt{WaOA-raw} (\texttt{WOA.m}) & 2.50 (2/0/4) & 2.50 (1/0/5) & 2.83 (0/1/5) & 2.67 (0/0/6) \\
+\textbf{\texttt{WaOA-Adaptive}} & \textbf{1.17 (2/0/4)} & \textbf{1.17 (2/0/4)} & \textbf{1.33 (1/0/5)} & \textbf{1.17 (1/0/5)} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Fixed-$G_0$ multi-budget scaling on ISPD2005 --- Macro HPWL ($\times 10^5$, mean $\pm$ std over 5 seeds).}
+\label{tab:scale_hpwl}
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+\textbf{Chip} & \textbf{Method} & \textbf{0.3k Evals} & \textbf{1k Evals} & \textbf{2k Evals} & \textbf{2k + Post-LS} & \textbf{Time (2k)} \\
+\midrule
+\multirow{3}{*}{\texttt{adaptec1}} & \emph{MaskPlace / ChiPFormer / Paper EA}~\cite{shi2023wiremask} & \emph{6.38 / 7.02 / 6.29} & --- & \emph{--- / 6.62 / 5.96} & \emph{5.89 (1000m)} & --- \\
+ & \texttt{WireMask-EA} / \texttt{WaOA-raw} & 6.20 / 6.21 & 6.05 / 6.11 & 5.95 / 6.06 & 5.90 / 6.00 & 50.6 / 47.5 s \\
+ & \textbf{\texttt{WaOA-Adaptive}} & $\mathbf{6.15 \pm 0.08}$ & $\mathbf{6.00 \pm 0.10}$ & $\mathbf{5.90 \pm 0.09}$ & $\mathbf{5.85 \pm 0.08}$ & \textbf{47.5 s} \\
+\midrule
+\multirow{3}{*}{\texttt{adaptec2}} & \emph{MaskPlace / ChiPFormer / Paper EA}~\cite{shi2023wiremask} & \emph{73.75 / 70.42 / 61.25} & --- & \emph{--- / 67.10 / 53.88} & \emph{49.04 (1000m)} & --- \\
+ & \texttt{WireMask-EA} / \texttt{WaOA-raw} & 64.61 / 60.15$^{(+)}$ & 55.96 / 56.97 & \textbf{52.80} / 56.22$^{(-)}$ & \textbf{48.96} / 50.85 & 58.3 / 54.9 s \\
+ & \textbf{\texttt{WaOA-Adaptive}} & $\mathbf{59.86 \pm 2.08}^{(+)}$ & $\mathbf{55.57 \pm 0.90}$ & $53.93 \pm 0.96$ & $50.44 \pm 1.12$ & 57.5 s \\
+\midrule
+\multirow{3}{*}{\texttt{adaptec3}} & \emph{MaskPlace / ChiPFormer / Paper EA}~\cite{shi2023wiremask} & \emph{84.44 / 78.32 / 64.49} & --- & \emph{--- / 76.70 / 59.26} & \emph{57.41 (1000m)} & --- \\
+ & \texttt{WireMask-EA} / \texttt{WaOA-raw} & 61.83 / 61.21 & 59.69 / 59.47 & 58.87 / 59.32 & 58.00 / 57.96 & 41.7 / 37.1 s \\
+ & \textbf{\texttt{WaOA-Adaptive}} & $\mathbf{61.00 \pm 1.94}$ & $\mathbf{58.69 \pm 1.35}$ & $\mathbf{57.57 \pm 1.56}$ & $\mathbf{56.74 \pm 1.46}$ & \textbf{37.5 s} \\
+\midrule
+\multirow{3}{*}{\texttt{adaptec4}} & \emph{MaskPlace / ChiPFormer / Paper EA}~\cite{shi2023wiremask} & \emph{79.21 / 69.42 / 64.52} & --- & \emph{--- / 68.80 / 59.52} & \emph{57.72 (1000m)} & --- \\
+ & \texttt{WireMask-EA} / \texttt{WaOA-raw} & 63.18 / 62.79 & 61.22 / 60.86 & 59.99 / 60.41 & 59.10 / 59.87 & 70.8 / 69.5 s \\
+ & \textbf{\texttt{WaOA-Adaptive}} & $\mathbf{61.52 \pm 1.17}$ & $\mathbf{59.38 \pm 1.32}^{(+)}$ & $\mathbf{58.69 \pm 1.28}$ & $\mathbf{58.00 \pm 1.25}$ & \textbf{62.5 s} \\
+\midrule
+\multirow{3}{*}{\texttt{bigblue1}} & \emph{MaskPlace / ChiPFormer / Paper EA}~\cite{shi2023wiremask} & \emph{2.39 / 2.96 / 2.18} & --- & \emph{--- / 2.95 / 2.14} & \emph{2.11 (1000m)} & --- \\
+ & \texttt{WireMask-EA} / \texttt{WaOA-raw} & \textbf{2.19} / \textbf{2.19} & \textbf{2.15} / 2.17 & \textbf{2.14} / 2.16 & \textbf{2.13} / 2.15 & 51.9 / 53.2 s \\
+ & \textbf{\texttt{WaOA-Adaptive}} & $\mathbf{2.19 \pm 0.01}$ & $2.16 \pm 0.01$ & $\mathbf{2.14 \pm 0.01}$ & $\mathbf{2.13 \pm 0.01}$ & \textbf{51.5 s} \\
+\midrule
+\multirow{3}{*}{\texttt{bigblue3}} & \emph{MaskPlace / ChiPFormer / Paper EA}~\cite{shi2023wiremask} & \emph{91.11 / 81.48 / 64.51} & --- & \emph{--- / 72.92 / 56.65} & \emph{56.29 (1000m)} & --- \\
+ & \texttt{WireMask-EA} / \texttt{WaOA-raw} & 66.94 / 63.94$^{(+)}$ & 64.92 / 61.89$^{(+)}$ & 63.36 / 61.84 & 57.65 / 57.00 & 233.0 / 227.2 s \\
+ & \textbf{\texttt{WaOA-Adaptive}} & $\mathbf{59.49 \pm 3.30}^{(+)}$ & $\mathbf{56.70 \pm 4.43}^{(+)}$ & $\mathbf{53.09 \pm 5.17}^{(+)}$ & $\mathbf{48.47 \pm 4.88}^{(+)}$ & \textbf{206.5 s} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[width=\textwidth,pos=t,align=\centering]
+\centering
+\includegraphics[width=\textwidth]{figures/scaling_2000evals.pdf}
+\caption{Fixed-$G_0$ convergence trajectories (mean $\pm 1$ std across 5 seeds, 0--2,000 evals). Pure \texttt{WaOA-raw} plateaus early while dual-herd \texttt{WaOA-Adaptive} sustains steep improvement.}
+\label{fig:scaling}
+\end{figure*}
+
+\subsection{Active-Mask Attribution, Operator Ablation, and Held-Out \texttt{bigblue4} Validation}
+To disentangle \emph{active-macro neutrality masking} from the \emph{WaOA search phases}, Table~\ref{tab:active_ctrl} evaluates \texttt{WireMask-EA + active\_mask} (identical $(1+1)$-EA with only swap anchor $m_1$ sampled from~\eqref{eq:macro_prob}, zero WaOA operators) across 10 matched seeds (1,000 evals) on low-neutrality \texttt{adaptec1} (30.7\%) and three high-neutrality circuits (\texttt{adaptec3} 71.5\%, \texttt{adaptec4} 67.2\%, \texttt{bigblue3} 61.6\%). Two critical findings emerge: (1)~adding \texttt{active\_mask} alone significantly improves \texttt{WireMask-EA} on all three high-neutrality circuits ($p \le 0.0059$) while having negligible effect on low-neutrality \texttt{adaptec1} ($p = 0.92$), directly confirming Structural Finding~1 in its target regime; and (2)~\textbf{on fixed $G_0$, \texttt{active\_mask} accounts for virtually 100\% of \texttt{VarA}'s gain on \texttt{adaptec3} ($57.56$ vs.\ $57.71$) and \texttt{adaptec4} ($58.48$ vs.\ $58.45$), and $\sim$73\% of \texttt{VarA}'s gain on \texttt{bigblue3} ($59.09 \to 54.14$ vs.\ $52.28$)}. Dual-herd WaOA adds a further Stage-1 drop ($60.63 \to 57.36 \times 10^5$) and lower RUDY ($41.56 \to 37.54$) on \texttt{bigblue3}, and---as shown in Table~\ref{tab:main10}---opens a $-16.78\%$ ($p_{\text{Holm}}=0.0117, \delta=+1.00$) margin once coupled with $2G_0$ congestion-aware refinement.
+
+Table~\ref{tab:ablation} further isolates WaOA operators on \texttt{adaptec1} (3 seeds, 300 evals): within sparse subspace search, increasing Lamarckian sync ($\lambda = 0.0 \to 0.5 \to 1.0$) monotonically improves HPWL ($6.352 \to 6.217 \to 6.156$, Post-LS $6.003$), whereas removing \texttt{active\_mask} degrades HPWL to $6.331$ and inflates Top-10\% RUDY by $+35.8\%$. Note transparently that at 300 evals on low-neutrality \texttt{adaptec1}, pure \texttt{WaOA-raw} ($6.093$) still beats every single-herd Lamarckian variant prior to Post-LS---which directly motivates retaining \texttt{WaOA-raw} as Sub-herd~A inside dual-herd \texttt{WaOA-Adaptive} (Fig.~\ref{fig:trace}).
+
+Finally, because Table~\ref{tab:hyperparams}'s shared hyperparameters were developed on the six standard benchmarks, Table~\ref{tab:heldout} tests \textbf{true out-of-sample generalization on held-out \texttt{bigblue4}} (top-1,024 largest macros, 4,257 macro nets, $G_0=273$, 5 seeds, 1,000 evals) with \emph{zero hyperparameter changes}. All qualitative conclusions transfer cleanly: \texttt{EA+C2F} and \texttt{EA+C2F-CA} cut HPWL by 4.17\%--4.24\% (and RUDY by 37.7\% at $\lambda_c=0.10$), while \texttt{VarC1} achieves the lowest Macro HPWL across all six variants ($73.09 \pm 1.89 \times 10^5$, $-6.27\%$ vs.\ \texttt{WireMask-EA}) alongside a 33.3\% Top-5\% RUDY reduction and exact 0 overlaps across every run.
+
+\begin{table}[width=\linewidth,pos=t]
+\centering
+\caption{Active-mask attribution control on fixed $G_0$ (10 matched seeds, 1,000 evals): \texttt{WireMask-EA} vs.\ \texttt{EA+active\_mask} (no WaOA) vs.\ \texttt{VarA}.}
+\label{tab:active_ctrl}
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Chip (Neut.)} & \texttt{WireMask-EA} & \texttt{EA+ActMask} & \texttt{VarA} (\texttt{WaOA}) & \textbf{$p$ (AM vs EA)} & \textbf{$p$ (VarA vs AM)} \\
+\midrule
+\texttt{adaptec1} (31\%) & $5.93 \pm 0.09$ & $5.92 \pm 0.13$ & $5.90 \pm 0.09$ & 0.9219 & 0.7695 \\
+\texttt{adaptec3} (72\%) & $59.13 \pm 1.19$ & $\mathbf{57.56 \pm 1.50}$ & $57.71 \pm 1.59$ & \textbf{0.0059} & 1.0000 \\
+\texttt{adaptec4} (67\%) & $60.34 \pm 0.97$ & $\mathbf{58.48 \pm 1.55}$ & $\mathbf{58.45 \pm 1.04}$ & \textbf{0.0020} & 0.7695 \\
+\texttt{bigblue3} (62\%) & $59.09 \pm 3.24$ & $54.14 \pm 3.34$ & $\mathbf{52.28 \pm 4.57}$ & \textbf{0.0059} & 0.7695 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[width=\linewidth,pos=t]
+\centering
+\caption{WaOA operator ablation on \texttt{adaptec1} (3 seeds, 300 evals).}
+\label{tab:ablation}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Variant} & \textbf{HPWL ($\times 10^5$)} & \textbf{Best} & \textbf{+ Post-LS} & \textbf{T10 RUDY} \\
+\midrule
+\texttt{WireMask-EA} (baseline) & $6.247 \pm 0.115$ & 6.097 & $6.095 \pm 0.134$ & 2.981 \\
+\texttt{WaOA-raw} ($\lambda=0$) & $\mathbf{6.093 \pm 0.088}$ & \textbf{6.025} & $6.046 \pm 0.076$ & 3.081 \\
+\texttt{WM-WaOA} ($\lambda\!=\!0/0.5/1$) & 6.352/6.217/6.156 & 6.222/6.137/6.093 & 6.177/6.127/\textbf{6.003} & 2.47/2.49/2.66 \\
+\texttt{WM-WaOA} (no \texttt{active\_mask}) & $6.331 \pm 0.026$ & 6.313 & $6.222 \pm 0.049$ & 3.608 \\
+\texttt{WM-WaOA} (no \texttt{swap\_escape}) & $6.237 \pm 0.096$ & 6.153 & $6.164 \pm 0.126$ & 2.583 \\
+\texttt{WM-WaOA} (no P1/P2/P3) & 6.279/6.233/6.235 & 6.173/6.133/6.142 & 6.139/6.083/6.123 & 2.26/2.67/3.10 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[width=\linewidth,pos=t]
+\centering
+\caption{Held-out \texttt{bigblue4} validation (top-1,024 macros, 4,257 nets, 5 seeds, 1,000 evals, zero hyperparameter changes; 0 overlaps on all runs).}
+\label{tab:heldout}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Variant} & \textbf{HPWL ($\times 10^5$)} & \textbf{HPWL Imp.} & \textbf{Top-5\% RUDY} & \textbf{T5 Imp.} & \textbf{Time} \\
+\midrule
+\texttt{WireMask-EA} ($G_0$) & $77.98 \pm 1.87$ & ref & $24.80 \pm 4.67$ & ref & 125.5 s \\
+\texttt{EA+C2F} ($2G_0, 0.0$) & $74.73 \pm 1.77$ & $+4.17\%$ & $20.78 \pm 1.96$ & $+16.2\%$ & 129.0 s \\
+\texttt{EA+C2F-CA} ($2G_0, 0.10$) & $74.68 \pm 1.41$ & $+4.24\%$ & $\mathbf{15.46 \pm 1.20}$ & $\mathbf{+37.7\%}$ & 151.0 s \\
+\texttt{VarA} ($G_0, 0.0$) & $77.23 \pm 3.24$ & $+0.96\%$ & $21.24 \pm 2.06$ & $+14.3\%$ & 126.0 s \\
+\texttt{VarB} ($2G_0, 0.0$) & $73.39 \pm 2.29$ & $+5.89\%$ & $20.36 \pm 1.51$ & $+17.9\%$ & 125.4 s \\
+\textbf{\texttt{VarC1} ($2G_0, 0.10$)} & $\mathbf{73.09 \pm 1.89}$ & $\mathbf{+6.27\%}$ & $16.54 \pm 1.59$ & $+33.3\%$ & 146.0 s \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[width=\linewidth,pos=t,align=\centering]
+\centering
+\includegraphics[width=\linewidth]{figures/adaptive_scale_trace_300evals.png}
+\caption{Online Sub-herd~B activation probability $P(\text{subspace})$~\eqref{eq:psubspace} self-adapting across all six ISPD2005 circuits without chip-specific tuning.}
+\label{fig:trace}
+\end{figure}
+
+% ============================================================================
+% SUBSECTION 7.7: DOWNSTREAM MIXED-SIZE DREAMPLACE EVALUATION
+% ============================================================================
+\subsection{Downstream 10-Seed Mixed-Size Standard-Cell Placement via DREAMPlace}
+\label{sec:dreamplace}
+To test whether macro-level wirelength and RUDY congestion reductions translate into full mixed-size placement quality without best-seed selection bias, we handed off all \textbf{180 unbiased Bookshelf \texttt{.pl} floorplans} across all six ISPD2005 benchmarks, the three core variants (\texttt{WireMask-EA} [$G_0$], congestion-blind \texttt{VarB} [$2G_0, \lambda_c=0$], and congestion-aware \texttt{VarC1} [$2G_0, \lambda_c=0.10$]), and all ten matched seeds (\texttt{2023--2032}, exact 0 macro overlaps, all $M$ macros marked \texttt{/FIXED}) to DREAMPlace~\cite{lin2021dreamplace}. Seeds \texttt{2023--2027} served as the initial 5-seed evaluation, after which seeds \texttt{2028--2032} (90 untouched layouts) were executed as a pre-registered confirmatory holdout under DREAMPlace's stock stopping criterion (\texttt{stop\_overflow} $\le 0.07$ from \texttt{test/ispd2005/<chip>.json}). Every layout executed full deterministic standard-cell Global Placement (GP), Abacus Legalization (LG), and Detailed Placement (DP) (\texttt{gpu=0}, \texttt{deterministic\_flag=1}). All 180 runs exited cleanly (\texttt{rc=0}), completed DP, and preserved \textbf{exact zero displacement of every fixed macro} (\texttt{fixed\_macros\_moved = 0}). All three variants reflect strictly apples-to-apples \emph{macro-only BBO hand-offs} (none observed standard-cell locations or standard-cell nets $\mathcal{E}\setminus\mathcal{E}_m$), distinct from the clustered-standard-cell mixed-size BBO setting in~\cite{shi2023wiremask} (Table~3 there). Because electrostatic GP can diverge on macro layouts that trap standard cells in steep density wells (failing to reach \texttt{stop\_overflow} $\le 0.07$ and incurring large legalization displacements), Table~\ref{tab:dreamplace} transparently reports \emph{both} all-10-seed distributions (mean $\pm$ SD, median, and GP-converged count out of 10) \emph{and} converged-only means (\texttt{stop\_overflow} $\le 0.07$) so steady-state HPWL comparisons are never exaggerated by diverged runs.
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Ten-seed (\texttt{2023--2032}) full mixed-size post-DP wHPWL ($\times 10^7$, lower is better) via deterministic DREAMPlace (180/180 runs \texttt{rc=0}, DP verified, 0 fixed macros moved). Both all-10-seed statistics and GP-converged-only (stock \texttt{stop\_overflow} $\le 0.07$) means are reported.}
+\label{tab:dreamplace}
+\scriptsize
+\setlength{\tabcolsep}{3.6pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrccrrr@{}}
+\toprule
+\textbf{Chip} & \textbf{Variant} & \textbf{All-10 Mean $\pm$ SD} & \textbf{Median} & \textbf{GP Conv.} & \textbf{Conv.\ Mean} & \textbf{$\Delta$ All / Conv vs.\ EA} & \textbf{$\Delta$ All / Conv vs.\ \texttt{VarB}} \\
+\midrule
+\multirow{3}{*}{\texttt{adaptec1}} & \texttt{WireMask-EA} ($G_0$) & $10.09 \pm 0.76$ & \textbf{10.01} & 10/10 & 10.09 & ref & $-1.76\% / -1.76\%$ \\
+ & \texttt{VarB} ($2G_0, \lambda_c=0$) & $10.27 \pm 0.40$ & 10.30 & 10/10 & 10.27 & $+1.80\% / +1.80\%$ & ref \\
+ & \textbf{\texttt{VarC1} ($2G_0, \lambda_c=0.10$)} & $\mathbf{10.04 \pm 0.32}$ & 10.08 & \textbf{10/10} & \textbf{10.04} & $\mathbf{-0.49\% / -0.49\%}$ & $\mathbf{-2.24\% / -2.24\%}$ \\
+\midrule
+\multirow{3}{*}{\texttt{adaptec2}} & \texttt{WireMask-EA} ($G_0$) & $13.35 \pm 3.15$ & \textbf{12.20} & 9/10 & 12.40 & ref & $-6.68\% / -3.31\%$ \\
+ & \texttt{VarB} ($2G_0, \lambda_c=0$) & $14.30 \pm 4.49$ & 12.83 & 9/10 & 12.82 & $+7.15\% / +3.43\%$ & ref \\
+ & \textbf{\texttt{VarC1} ($2G_0, \lambda_c=0.10$)} & $\mathbf{12.36 \pm 1.01}$ & 12.26 & \textbf{10/10} & \textbf{12.36} & $\mathbf{-7.42\% / -0.30\%}$ & $\mathbf{-13.60\% / -3.61\%}$ \\
+\midrule
+\multirow{3}{*}{\texttt{adaptec3}} & \texttt{WireMask-EA} ($G_0$) & $23.31 \pm 1.78$ & 23.17 & 10/10 & 23.31 & ref & $+2.25\% / +2.25\%$ \\
+ & \texttt{VarB} ($2G_0, \lambda_c=0$) & $22.80 \pm 1.17$ & 22.80 & 10/10 & 22.80 & $-2.20\% / -2.20\%$ & ref \\
+ & \textbf{\texttt{VarC1} ($2G_0, \lambda_c=0.10$)} & $\mathbf{22.56 \pm 1.42}$ & \textbf{22.11} & \textbf{10/10} & \textbf{22.56} & $\mathbf{-3.22\% / -3.22\%}$ & $\mathbf{-1.04\% / -1.04\%}$ \\
+\midrule
+\multirow{3}{*}{\texttt{adaptec4}} & \texttt{WireMask-EA} ($G_0$) & $23.42 \pm 0.96$ & 23.20 & 10/10 & 23.42 & ref & $+1.48\% / +1.48\%$ \\
+ & \texttt{VarB} ($2G_0, \lambda_c=0$) & $\mathbf{23.08 \pm 0.79}$ & 23.22 & 10/10 & \textbf{23.08} & $-1.46\% / -1.46\%$ & ref \\
+ & \textbf{\texttt{VarC1} ($2G_0, \lambda_c=0.10$)} & $23.17 \pm 0.66$ & \textbf{23.16} & \textbf{10/10} & 23.17 & $-1.05\% / -1.05\%$ & $+0.42\% / +0.42\%$ \\
+\midrule
+\multirow{3}{*}{\texttt{bigblue1}} & \texttt{WireMask-EA} ($G_0$) & $90.06 \pm 81.53$ & 66.72 & 5/10 & 10.37 & ref & $+98.44\% / +0.92\%$ \\
+ & \texttt{VarB} ($2G_0, \lambda_c=0$) & $45.38 \pm 70.25$ & \textbf{10.37} & 8/10 & \textbf{10.28} & $-49.61\% / -0.92\%$ & ref \\
+ & \textbf{\texttt{VarC1} ($2G_0, \lambda_c=0.10$)} & $\mathbf{27.84 \pm 52.18}$ & 10.56 & \textbf{9/10} & 10.45 & $\mathbf{-69.08\% / +0.80\%}$ & $\mathbf{-38.64\% / +1.73\%}$ \\
+\midrule
+\multirow{3}{*}{\texttt{bigblue3}} & \texttt{WireMask-EA} ($G_0$) & $58.78 \pm 7.53$ & \textbf{57.22} & 8/10 & 56.07 & ref & $+0.43\% / +0.68\%$ \\
+ & \texttt{VarB} ($2G_0, \lambda_c=0$) & $\mathbf{58.53 \pm 6.84}$ & 57.63 & 7/10 & 55.69 & $-0.42\% / -0.68\%$ & ref \\
+ & \textbf{\texttt{VarC1} ($2G_0, \lambda_c=0.10$)} & $59.13 \pm 7.91$ & 57.30 & \textbf{8/10} & \textbf{55.58} & $+0.59\% / \mathbf{-0.87\%}$ & $+1.02\% / \mathbf{-0.20\%}$ \\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{6-Chip Summary (\texttt{VarC1} / \texttt{VarB} / EA)}} & \multicolumn{2}{l}{\textbf{GP Conv.: 57/60 vs.\ 54/60 vs.\ 52/60}$^*$} & \multicolumn{2}{l}{\textbf{All-Seed Geomean:}} & \textbf{$-19.39\%$ (\texttt{VarC1})} & \textbf{$-10.32\%$ (\texttt{VarC1})} \\
+\multicolumn{2}{@{}l}{\textbf{Matched Pairs (\texttt{VarC1} wins / 60)}} & \multicolumn{2}{l}{33/60 vs.\ EA;\; 30/60 vs.\ \texttt{VarB}} & \multicolumn{2}{l}{\textbf{Conv.-Only Geomean:}} & \textbf{$-0.86\%$ (\texttt{VarC1})} & \textbf{$-0.84\%$ (\texttt{VarC1})} \\
+\bottomrule
+\end{tabular}}
+\vspace{2pt}
+{\raggedright\scriptsize $^*$GP convergence counts runs meeting DREAMPlace's stock termination criterion \texttt{stop\_overflow} $\le 0.07$ from \texttt{test/ispd2005/*.json}: \texttt{VarC1} achieves 57/60 (95.0\%) vs.\ 106/120 (88.3\%) across unregularized $\lambda_c=0$ layouts (\texttt{WireMask-EA} 52/60 [86.7\%], \texttt{VarB} 54/60 [90.0\%]; matched-pair exact McNemar $p=0.0768$ pooled, $p=0.1797$ vs.\ \texttt{WireMask-EA}, $p=0.4531$ vs.\ \texttt{VarB}; relaxing to $\le 0.15$ shifts only two borderline runs, yielding 57/60 vs.\ 53/60 and 55/60). On converged runs, \texttt{VarC1} improves 6-chip geomean wHPWL by $-0.86\%$ vs.\ \texttt{WireMask-EA} (5/6 chips) and $-0.84\%$ vs.\ \texttt{VarB} (while \texttt{VarB} vs.\ EA is $-0.03\%$). Across all six circuits at $n=10$, per-circuit exact paired Wilcoxon signed-rank tests show no individual circuit reaches significance ($p_{\text{Holm}} \ge 0.63$; lowest unadjusted $p=0.1055$ on \texttt{adaptec3}, 7/10 wins vs.\ EA).\par}
+\end{table*}
+
+Table~\ref{tab:dreamplace} yields three insights grounded in full 10-seed evaluation and the pre-registered \texttt{2028--2032} confirmatory holdout:
+\begin{enumerate}
+    \item \textbf{Canonical RUDY ($\lambda_c = 0.10$) Reduces—but Does Not Eliminate—Downstream GP Divergence (57/60 vs.\ 52/60 and 54/60):} Inspecting the DREAMPlace solver trajectories reveals why unregularized macro floorplans fail downstream. On \texttt{bigblue1}, 5 of 10 \texttt{WireMask-EA} layouts (seeds \texttt{2024}, \texttt{2026}, \texttt{2027}, \texttt{2030}, \texttt{2031}) and 2 of 10 \texttt{VarB} layouts (\texttt{2024}, \texttt{2031})---despite exact zero macro overlaps and in-bounds coordinates---trap standard cells inside steep macro-induced electrostatic wells where \texttt{MaxDensity} stalls near $10^3$, overflow climbs to $0.96$--$0.99$, and Nesterov GP diverges around iterations 172--198, forcing legalization displacements of 1,827--2,079 sites and wHPWL blowups to $121.9$--$191.1 \times 10^7$. By dispersing macro hotspots, \texttt{VarC1} cuts \texttt{bigblue1} divergences to 1/10 (\texttt{s=2030}) and achieves 10/10 convergence on \texttt{adaptec1--4} (vs.\ 9/10 on \texttt{adaptec2} for both baselines), raising overall convergence to \textbf{57/60 (95.0\%)} vs.\ 52/60 (86.7\%) for \texttt{WireMask-EA} and 54/60 (90.0\%) for \texttt{VarB} (pooled matched-pair exact McNemar $p=0.0768$), and cutting all-10-seed 6-chip geomean wHPWL by \textbf{$-19.39\%$ vs.\ \texttt{WireMask-EA}} and \textbf{$-10.32\%$ vs.\ \texttt{VarB}}. Crucially, the pre-registered \texttt{2028--2032} holdout tempers the initial 5-seed finding: whereas \texttt{VarC1} converged on 30/30 runs in \texttt{2023--2027} (vs.\ 25/30 EA and 26/30 \texttt{VarB}), it converged on 27/30 in \texttt{2028--2032} (vs.\ 27/30 EA and 28/30 \texttt{VarB}, McNemar $p=1.00$), incurring one divergence on \texttt{bigblue1} (\texttt{s=2030}) and two on \texttt{bigblue3} (\texttt{s=2029, 2032}, overflow $0.245$--$0.260$). Thus, $\lambda_c=0.10$ substantially lowers overall GP divergence frequency (especially on \texttt{bigblue1}) without guaranteeing zero divergence across all seeds.
+    \item \textbf{Consistent Steady-State Parity/Edge Across Both Splits:} Strictly restricting to runs meeting DREAMPlace's stock \texttt{stop\_overflow} $\le 0.07$ criterion, \texttt{VarC1} achieves lower converged-only mean wHPWL than \texttt{WireMask-EA} on \textbf{5 of 6 circuits ($-0.86\%$ 6-chip geomean)}, with only a $+0.80\%$ gap on \texttt{bigblue1}, and outperforms congestion-blind \texttt{VarB} by \textbf{$-0.84\%$ 6-chip geomean} (while \texttt{VarB} vs.\ EA is $-0.03\%$). This steady-state margin replicates closely in the untouched \texttt{2028--2032} holdout ($-0.97\%$ converged-only geomean vs.\ EA, beating EA on \texttt{adaptec1--4}; $-7.88\%$ all-seed geomean vs.\ EA). Even at $n=10$ seeds per circuit, per-circuit paired Wilcoxon signed-rank tests show no individual circuit crosses significance ($p_{\text{Holm}} \ge 0.63$; lowest unadjusted $p=0.1055$ on \texttt{adaptec3}, 7/10 wins vs.\ EA; 33/60 matched pairs vs.\ EA and 30/60 vs.\ \texttt{VarB}). Because 200k--1.10M standard cells dominate full-chip wHPWL, these results confirm that \texttt{VarC1}'s large macro-level HPWL and RUDY improvements preserve—and modestly improve—downstream mixed-size placement quality without regression.
+    \item \textbf{Macro-Proxy Variance on 1.10M-Cell \texttt{bigblue3}:} Across all 10 seeds on \texttt{bigblue3}, \texttt{VarC1} achieves the lowest converged-only mean ($55.58 \times 10^7$, $-0.87\%$ vs.\ EA $56.07$, $-0.20\%$ vs.\ \texttt{VarB} $55.69$) and the single best layout of all 30 runs (\texttt{s=2027}, $47.47 \times 10^7$), while all-10-seed means are statistically tied ($59.13$ vs.\ $58.78$ EA and $58.53$ \texttt{VarB}) due to \texttt{VarC1}'s two holdout GP stalls (\texttt{s=2029, 2032}). Moreover, \texttt{VarC1}'s best macro-HPWL seed (\texttt{s=2025}, Macro HPWL $38.26 \times 10^5$) yields $61.22 \times 10^7$ mixed-size wHPWL, whereas \texttt{s=2027} ($40.99 \times 10^5$) yields $47.47 \times 10^7$. This non-monotonicity confirms the macro-only proxy gap emphasized in~\cite{cheng2023assessment,wang2024chipbench} and underscores why multi-seed downstream evaluation is essential.
+\end{enumerate}
+
+% ============================================================================
+% Section 8: Discussion, Threats to Validity, and Future Work
+% ============================================================================
+\section{Discussion, Threats to Validity, and Future Work}
+\label{sec:discussion}
+
+\subsection{Practical Engineering Guidelines for Selecting \texorpdfstring{$\lambda_c$}{lambda\_c}}
+Combining our 7-variant 10-seed factorial analysis (Tables~\ref{tab:ranks10}--\ref{tab:main10}), held-out \texttt{bigblue4} test (Table~\ref{tab:heldout}), and 180-run 10-seed DREAMPlace validation (Table~\ref{tab:dreamplace}) yields clear design rules: (1)~\textbf{$\lambda_c = 0.10$ (\texttt{VarC1})} is the recommended balanced default---ranking \#1 combined (2.25) across the controlled suite with 6/6 Holm-significant Top-5\% RUDY reductions (17.9\%--43.5\%), 3/6 Holm-significant Macro HPWL wins vs.\ \texttt{WireMask-EA} ($G_0$), and lower mean Macro HPWL than \texttt{EA+C2F-CA} on 6/6 circuits, while delivering 57/60 (95.0\%) downstream DREAMPlace GP convergence and lower steady-state mixed-size wHPWL than both \texttt{WireMask-EA} and \texttt{VarB}; (2)~\textbf{$\lambda_c = 0.0$ (\texttt{VarB} or \texttt{EA+C2F})} maximizes macro-only HPWL, but induces +33\%--+41\% fine-grid congestion spikes on \texttt{adaptec2} and \texttt{bigblue1} and triggers more frequent downstream electrostatic GP divergences (6/60 runs on \texttt{VarB}, 8/60 on \texttt{WireMask-EA}); and (3)~\textbf{$\lambda_c = 0.20$ (\texttt{VarC2})} serves metal-constrained cores (Top-5\% RUDY rank 1.17) at the cost of a small Macro HPWL increase on sparse \texttt{bigblue1}.
+
+\subsection{Threats to Validity}
+\emph{Internal validity} is safeguarded via 10 matched seeds across a complete $2 \times 3$ factorial (420 runs), 6-circuit-mean omnibus Friedman testing (avoiding nested pseudo-replication), exact matched-seed Wilcoxon signed-rank tests with Holm--Bonferroni FWER adjustment, Cliff's $\delta$, identical C evaluators across grid scales, explicit \texttt{EA+active\_mask} and \texttt{EA+C2F} controls, and 180 unbiased 10-seed deterministic fixed-macro DREAMPlace checks (0 macros moved, reporting both all-seed and GP-converged subsets plus a pre-registered 5-seed holdout). \emph{Construct validity} is subject to three boundaries: (a)~$\lambda_c$ directly optimizes Top-5\% RUDY, which is also our headline congestion metric, so that gain is partly by construction (the un-optimized Top-10\% RUDY, Table~\ref{tab:main10}, improves in the same direction); (b)~canonical Top-5\% RUDY on macro-only nets is an early wire-density proxy rather than a global router or DRC signoff engine; and (c)~within \texttt{bigblue3} (1.10M standard cells), the lowest macro-HPWL seed (\texttt{s=2025}) still produces \texttt{VarC1}'s highest mixed-size wHPWL ($61.22$ vs.\ $47.47 \times 10^7$ on \texttt{s=2027}), confirming the macro-only proxy-to-PPA variance noted in~\cite{cheng2023assessment,wang2024chipbench}. \emph{External validity} is strengthened by testing our fixed Table~\ref{tab:hyperparams} hyperparameters unchanged on held-out \texttt{bigblue4} (Table~\ref{tab:heldout}), though all runs preserve fixed macro orientations (\texttt{N}) and discrete sequential WireMask decoding; extending to rotations, Monte Carlo rollout refinement~\cite{zhou2026rollplace}, and ChiPBench~\cite{wang2024chipbench} remains important future work.
+
+\subsection{Future Work}
+Key next steps directly motivated by our findings include: (1)~\textbf{standard-cell-cluster and dataflow-aware WireMask objectives}, incorporating hMetis/RTL standard-cell cluster pseudo-nets into our C evaluator to tighten macro-to-mixed-size correlation on million-cell designs like \texttt{bigblue3} while preserving exact $G_0 \to 2G_0$ zero-overlap refinement and canonical RUDY regularization; (2)~end-to-end OpenROAD / ChiPBench~\cite{wang2024chipbench} RTL-to-GDS closure to quantify post-route DRC and timing gains from our 18\%--44\% RUDY reductions; (3)~combining our neutrality mask, exact $2\times$ grid lifting, and canonical Top-5\% RUDY objective with orthogonal 2025--2026 operators such as \texttt{EGPlace}'s greedy repositioning~\cite{deng2025egplace}, \texttt{RollPlace}'s rollout refinement~\cite{zhou2026rollplace}, \texttt{OrderPlace}'s LLM-evolved sequencing~\cite{mo2026orderplace}, and 4-way orientation flips; and (4)~extending legality-masked C-accelerated dual-herd BBO to 2.5D/3D-IC chiplet floorplanning.
+
+% ============================================================================
+% Section 9: Conclusion
+% ============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+Through bit-exact native C instrumentation ($420\times$--$900\times$ faster than unoptimized reference Python, $0.000000$ HPWL discrepancy) and controlled factorial ablations across ISPD2005, we quantified and addressed three structural properties of WireMask-BBO macro placement: active-macro neutrality (57.7\%--71.5\% $|Q_i|=1$, concentrated in early high-degree quartiles and causing 44.0\%--67.2\% wasted no-op swaps in \texttt{WireMask-EA}), coarse-grid quantization dead space (0.6\%--7.8\%, with naive $0.5\times$ overflow at 111.2\% on \texttt{adaptec4}), and universal pure-HPWL fine-grid congestion spikes (+33.2\%--+41.3\% Top-5\% RUDY on \texttt{adaptec2} and \texttt{bigblue1} across both \texttt{WireMask-EA} and \texttt{WaOA}). Our controlled $2 \times 3$ factorial (7 variants, 10 matched seeds, 420 runs; 6-chip Friedman $p \le 0.00036$) and active-mask ablations disentangle each component honestly: \texttt{active\_mask} alone accounts for most fixed-$G_0$ improvement on high-neutrality \texttt{adaptec3--4} and 73\% on \texttt{bigblue3}; Theorem~\ref{thm:upsampling}'s zero-overlap $G_0 \to 2G_0$ lifting boosts both \texttt{WireMask-EA} (6/6 Holm-significant HPWL wins) and \texttt{WaOA-Adaptive}; and combining dual-herd \texttt{WaOA-Adaptive} with $2G_0$ polishing and our canonical Top-5\% RUDY knob (\texttt{VarC1}, $\lambda_c = 0.10$) ranks \#1 combined (2.25) inside the controlled suite---achieving 6/6 Holm-significant Top-5\% RUDY reductions (17.9\%--43.5\%, $p_{\text{Holm}} \le 0.0273$), 3/6 Holm-significant Macro HPWL wins vs.\ \texttt{WireMask-EA} ($G_0$), and lower mean Macro HPWL than \texttt{EA+C2F-CA} on 6/6 circuits (including $-16.78\%$ on \texttt{bigblue3}, $p_{\text{Holm}}=0.0117, \delta=+1.00$). The identical hyperparameters transfer unchanged to held-out \texttt{bigblue4} ($-6.27\%$ HPWL, $-33.3\%$ Top-5\% RUDY, 0 overlaps). Across 180 unbiased 10-seed deterministic mixed-size DREAMPlace runs (0 fixed macros moved, including a pre-registered \texttt{2028--2032} holdout), \texttt{VarC1} achieves 57/60 (95.0\%) analytical GP convergence under DREAMPlace's stock \texttt{stop\_overflow} $\le 0.07$ criterion versus 52/60 (86.7\%, \texttt{WireMask-EA}) and 54/60 (90.0\%, \texttt{VarB}; pooled matched-pair exact $p=0.0768$), cutting 6-chip geometric mean mixed-size wHPWL by $-19.39\%$ vs.\ \texttt{WireMask-EA} and $-10.32\%$ vs.\ \texttt{VarB} across all seeds ($-0.86\%$ and $-0.84\%$ on GP-converged runs alone, with no individual circuit crossing significance at $n=10$).
+
+% ============================================================================
+% Mandatory Elsevier Statements (CRediT, Competing Interest, Data Availability)
+% ============================================================================
+\printcredits
+
+\section*{Declaration of competing interest}
+The author declares no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Data availability}
+The complete native C WireMask and RUDY backend (\texttt{\_wiremask\_c.c}), Python optimization framework, raw experimental JSON logs, and all verified UCLA Bookshelf \texttt{.pl} macro placement exports (180 10-seed and 30 best-seed layouts) will be made publicly available upon publication (and can be provided to reviewers upon request).
+
+% ============================================================================
+% Appendix A
+% ============================================================================
+\appendix
+\section{Hyperparameter and Reproducibility Specification}
+\label{app:repro}
+Table~\ref{tab:hyperparams} lists all shared hyperparameters (applied identically across all six ISPD2005 circuits and verified unchanged on held-out \texttt{bigblue4}). Exact reproduction commands:
+
+\begin{lstlisting}[language=bash]
+# 1. Build bit-exact native C WireMask + RUDY + Fine-Grid Polish backend
+clang -O3 -Wall -Wextra -shared -fPIC WireMask-BBO/_wiremask_c.c \
+      -o WireMask-BBO/_wiremask_c.so -lm
+# 2. Main 10-seed suite + reviewer factorial/active-mask/held-out controls
+cd WireMask-BBO
+python run_c2f_ca_suite.py --datasets adaptec1 adaptec2 adaptec3 \
+       adaptec4 bigblue1 bigblue3 --seeds 2023 2024 2025 2026 2027 \
+       2028 2029 2030 2031 2032 --max_evals 1000 --workers 7
+python run_reviewer_controls.py --suite ea_c2f && python run_reviewer_controls.py --suite ea_active
+python run_reviewer_controls.py --suite inside_mask && python run_reviewer_controls.py --suite heldout
+# 3. 2k scaling, operator ablation, & 10-seed downstream DREAMPlace validation
+python run_scaling_2k.py && python run_waoa_ablations.py
+python export_5seed_dreamplace.py && python ../run_dreamplace_5seed.py
+\end{lstlisting}
+
+\begin{table*}[width=\textwidth,pos=t]
+\centering
+\caption{Complete shared hyperparameter specification for \texttt{C2F-CA-WaOA-Adaptive} (identical across all six ISPD2005 circuits and held-out \texttt{bigblue4}).}
+\label{tab:hyperparams}
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Category} & \textbf{Parameter} & \textbf{Value} & \textbf{Description} \\
+\midrule
+\multirow{9}{*}{\textbf{Stage 1: Dual-Herd WaOA}} & Herd size $N$ & 6 & $n_{\text{sub}} = 3$ in Sub-herd~A, $3$ in Sub-herd~B \\
+ & Initial screening pool $N_{\text{init}}$ & $\min(60, \max(20, \lfloor E_{\max}/20 \rfloor))$ & 50 at $E_{\max}=1,000$ (100 for \texttt{WireMask-EA}~\cite{shi2023wiremask}) \\
+ & Lamarckian sync $(\lambda_A, \lambda_B)$ & $(0.0,\; 1.0)$ & Sub-herd~A Baldwinian global; Sub-herd~B Lamarckian subspace \\
+ & Activity EMA decay & $0.85 / 0.15$ & Online tracking of $\mathbb{I}[|Q_i| > 1]$~\eqref{eq:activity} \\
+ & Order-priority weight & $e^{-2(i-1)/M} + 0.15$ & Combined with $(\tilde{a}_i + 0.03)$~\eqref{eq:macro_prob} \\
+ & Subspace annealing $k_{1,2,3}(\rho)$ & $6\%\!\to\!0.8\%,\; 4\%\!\to\!0.6\%,\; 2.5\%\!\to\!0\%$ & Linear annealing over $\rho = n_{\text{eval}}/E_{\max}$~\eqref{eq:anneal} \\
+ & Phase-3 swap escape prob. & $0.55$ & Anchor $m_1 \sim p_i$ swapped with uniform $m_2 \ne m_1$ \\
+ & Hit-rate allocator ($\alpha$, init, clip) & $0.15$, $0.25$, $[0.20, 0.80]$ & Online $P(\text{subspace})$ with $\varepsilon = 0.03$~\eqref{eq:psubspace}; 2-round warmup \\
+ & Per-herd local counters & $(t_{\text{glb}}, t_{\text{loc}})$ & Independent Phase-3 radius decay per sub-herd \\
+\midrule
+\multirow{4}{*}{\textbf{Congestion \& Archive}} & Congestion knob $\lambda_c$ & $0.0 / 0.10 / 0.20$ & $0.10$ recommended default (\texttt{VarC1}) \\
+ & Reference normalization & Medians of feasible $N_{\text{init}}$ & Scale-invariant $\HPWL_{\text{ref}}, \RUDY_{\text{ref}}$~\eqref{eq:composite} \\
+ & Canonical RUDY grid & $(G_0, g_{s,0})$ & Resolution-invariant physical routing tile grid per chip \\
+ & Diverse elite archive $K$ & 3 & Min mean $L_1$ coordinate separation $0.02 G_0$ \\
+\midrule
+\multirow{3}{*}{\textbf{Stage 2: C2F Polish}} & Refinement factor $s$ & 2 & Exact Zero-Overlap Upsampling $G_0 \to 2G_0$ (Thm.~\ref{thm:upsampling}) \\
+ & Polish passes $P$ & 2 & Shuffled component-wise relocation in C (\texttt{post\_local\_search\_c}) \\
+ & Multi-tradeoff multipliers & $\{0, 1, 3\} \times w_{\text{base}}$ & Exact composite $J$ check over 3 Pareto candidates per macro~\eqref{eq:wbase} \\
+\midrule
+\multirow{2}{*}{\textbf{Reproducibility}} & Random seeds & \texttt{2023--2032} (10-seed, DREAMPlace) & \texttt{2023--2027} (2k scaling, held-out \texttt{bigblue4}) \\
+ & Native C compiler flags & \texttt{clang -O3 -Wall -Wextra -shared -fPIC} & Compiles \texttt{\_wiremask\_c.c} $\to$ \texttt{\_wiremask\_c.so} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+% ============================================================================
+% References (Elsevier numbered style for Microelectronics Journal)
+% ============================================================================
+\bibliographystyle{elsarticle-num}
+\bibliography{references}
+
+\end{document}
